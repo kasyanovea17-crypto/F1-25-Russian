@@ -177,3 +177,69 @@ static class Updates {
   }
  }
 }
+
+// Optional transport only. CatalogFeed.Import owns all signature, lineage,
+// rollback and atomic persistence decisions. The URL never comes from a server.
+internal static class OnlineProfiles {
+ internal const string Channel="https://raw.githubusercontent.com/kasyanovea17-crypto/F1-25-Russian/f1ru-catalog-v1/F1RU-catalog.signed";
+ const int Limit=49152;
+ internal static byte[] ReadBounded(Stream input,long length){
+  if(length==0||length>Limit||length< -1)throw new IOException("Недопустимый размер каталога профилей.");
+  using(var buffer=new MemoryStream()){
+   byte[] block=new byte[4096];int read;
+   while((read=input.Read(block,0,block.Length))>0){
+    if(buffer.Length+read>Limit)throw new IOException("Каталог профилей больше 48 КБ.");
+    buffer.Write(block,0,read);
+   }
+   if(buffer.Length==0||(length>=0&&buffer.Length!=length))throw new IOException("Каталог профилей пуст или загружен не полностью.");
+   return buffer.ToArray();
+  }
+ }
+ internal static HttpWebRequest Request(){
+  if((int)ServicePointManager.SecurityProtocol!=0&&(ServicePointManager.SecurityProtocol&SecurityProtocolType.Tls12)==0)ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+  var r=(HttpWebRequest)WebRequest.Create(new Uri(Channel,UriKind.Absolute));
+  r.Method="GET";r.UserAgent="F1RU-Catalog/1";r.AllowAutoRedirect=false;
+  r.UseDefaultCredentials=false;r.Credentials=null;r.PreAuthenticate=false;r.CookieContainer=null;
+  r.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+  r.Timeout=12000;r.ReadWriteTimeout=8000;r.MaximumResponseHeadersLength=32;
+  return r;
+ }
+ internal static IOException Unavailable(int status,string reason){
+  if(status==404)return new IOException("GitHub: подписанный каталог пока недоступен (HTTP 404). Проверьте позже. Локальные профили сохранены.");
+  return new IOException("GitHub: каталог не получен ("+(status>0?"HTTP "+status:reason)+"). Локальные профили сохранены.");
+ }
+ static byte[] Download(){
+  var r=Request();
+  using(var deadline=new System.Threading.Timer(delegate(object ignored){r.Abort();},null,20000,System.Threading.Timeout.Infinite)){
+   try{
+    using(var response=(HttpWebResponse)r.GetResponse()){
+     if(response.StatusCode!=HttpStatusCode.OK||response.ResponseUri!=r.RequestUri)throw Unavailable((int)response.StatusCode,"");
+     using(var s=response.GetResponseStream())return ReadBounded(s,response.ContentLength);
+    }
+   }catch(WebException ex){
+    using(var response=ex.Response as HttpWebResponse)throw Unavailable(response==null?0:(int)response.StatusCode,ex.Status.ToString());
+   }
+  }
+ }
+ internal static string ImportBytes(string home,Func<string,string,string> import,byte[] bytes,string temp){
+  if(import==null)throw new ArgumentNullException("import");
+  if(bytes==null||bytes.Length==0||bytes.Length>Limit)throw new IOException("Неверный размер входящего каталога.");
+  string dir=Path.Combine(Path.GetFullPath(temp),"F1RU-Profiles-"+Guid.NewGuid().ToString("N"));
+  string file=Path.Combine(dir,"F1RU-catalog.signed");
+  Directory.CreateDirectory(dir);bool created=false;
+  try{
+   using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+    created=true;stream.Write(bytes,0,bytes.Length);stream.Flush(true);
+   }
+   string result=import(home,dir);
+   if(String.IsNullOrEmpty(result)||(!result.StartsWith("Каталог профилей актуален:",StringComparison.Ordinal)&&!result.StartsWith("Каталог профилей обновлён:",StringComparison.Ordinal)))
+    throw new IOException("GitHub: проверка входящего каталога не завершена успешно. "+result);
+   return "GitHub: подпись проверена. "+result;
+  }finally{
+   try{if(created)File.Delete(file);Directory.Delete(dir,false);}catch(IOException){}catch(UnauthorizedAccessException){}
+  }
+ }
+ public static string Check(string home,Func<string,string,string> import){
+  return ImportBytes(home,import,Download(),Path.GetTempPath());
+ }
+}

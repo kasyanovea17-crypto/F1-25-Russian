@@ -85,7 +85,7 @@ internal static class DeepStateAudit {
     var done=Button(Panel(form,"settings"),"Готово");Check(done!=null,"settings Done exists");
     typeof(Button).GetMethod("OnClick",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(done,new object[]{EventArgs.Empty});
     string title=((Label)Field(form,"statusTitle")).Text,current=(string)Field(form,"currentPage");
-    string reason=((Label)Field(form,"dialogStatus")).Text;
+    string reason=((Control)Field(form,"dialogStatus")).Text;
     var inline=InlineError(form);bool inlineVisible=inline!=null&&inline.Text.Length>0&&OwnVisible(inline)&&current=="settings";
     bool shown=current=="error"||inlineVisible||ContainsMessage(Panel(form,current),title,reason);
     Check(title=="Проверьте папку игры"||current=="error"||inlineVisible,"invalid path reached error handling");

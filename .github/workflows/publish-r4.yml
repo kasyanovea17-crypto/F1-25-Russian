@@ -1,0 +1,44 @@
+name: Publish F1 RU r4
+on:
+  push:
+    branches: [codex/launcher-r4]
+    paths: ['.github/workflows/publish-r4.yml']
+permissions:
+  contents: read
+jobs:
+  release:
+    if: github.repository == 'kasyanovea17-crypto/F1-25-Russian'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python scripts/release_ci_033.py
+      - name: Verify draft assets before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $tag='v0.33.2-r4'
+          $exe="F1_25_RU_$tag.exe"
+          if ((Get-Content dist/release-ci-result.json -Raw | ConvertFrom-Json).status -ne 'PASS'){throw 'CI incomplete'}
+          Copy-Item dist/F1_25_RU_v0.33.2.exe $exe
+          $hash=(Get-FileHash $exe).Hash.ToLowerInvariant()
+          "$hash  $exe" | Set-Content "$exe.sha256" -Encoding ascii
+          gh release create $tag $exe "$exe.sha256" --draft --target $env:GITHUB_SHA --title "F1 25 на русском · $tag — восстановление, шрифты и обновления" --notes-file releases/r4.md
+          if ($LASTEXITCODE){throw 'Draft failed'}
+          gh release download $tag -D verify
+          if ($LASTEXITCODE){throw 'Download failed'}
+          foreach ($f in @($exe,"$exe.sha256")) {
+            if ((Get-FileHash $f).Hash -ne (Get-FileHash "verify/$f").Hash){throw "Mismatch: $f"}
+          }
+          gh release edit $tag --draft=false --latest

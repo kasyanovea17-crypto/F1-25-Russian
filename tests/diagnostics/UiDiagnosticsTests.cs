@@ -52,7 +52,8 @@ internal static class UiDiagnosticsTests {
     Set(form,"testing",true);Set(form,"reportBusy",false);Call(form,"RefreshControls");Check(save.Enabled&&error.Enabled,"report controls recover when idle");
     Set(form,"lastLog","ОШИБКА: Доступ к папке игры отклонён.\r\nКомпонент: озвучка инженера\r\nЭтап: проверка комплекта\r\nКод Windows: 5");
     Set(form,"overlayOpen",true);Call(form,"ShowPage","log");ButtonsInside(pages["log"]);Render(pages["log"],Path.Combine(work,"JOURNAL.png"));
-    ((Label)Field(form,"dialogStatus")).Text="Доступ к папке игры отклонён.\nТочный код и этап операции сохранены в отчёте.";Call(form,"ShowPage","error");ButtonsInside(pages["error"]);Render(pages["error"],Path.Combine(work,"ERROR.png"));
+    var cause=(TextBox)Field(form,"dialogStatus");Check(cause.ReadOnly&&cause.Multiline&&cause.ScrollBars==ScrollBars.Vertical&&cause.WordWrap&&cause.ShortcutsEnabled,"error cause permits selection and scrolling without edits");
+    cause.Text="Доступ к папке игры отклонён.\nТочный код и этап операции сохранены в отчёте.";cause.Select(0,5);Check(cause.SelectedText==cause.Text.Substring(0,5),"error cause can be selected for copying");cause.Select(0,0);Call(form,"ShowPage","error");ButtonsInside(pages["error"]);Render(pages["error"],Path.Combine(work,"ERROR.png"));
     Check(!form.Visible,"native launcher window never shown");
    }
    Check(Equal(initial,Files(store)),"all preview UI paths leave persisted journal unchanged");

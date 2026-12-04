@@ -40,6 +40,7 @@ $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sources=@($names|Where-Object{$_-match'^[A-Za-z][A-Za-z0-9_]*\.cs$'})
 Need ($sources.Count-ge9-and$sources.Count-le16) 'Unexpected runtime C# source set.'
 $arguments=@('/nologo','/utf8output','/target:winexe','/platform:x64','/optimize+','/warn:4','/warnaserror+','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll',('/out:'+(Join-Path $out 'Launcher.exe')))+@($sources|ForEach-Object{Join-Path $out $_})
+$arguments+=('/resource:'+(Join-Path $r 'assets/font-choice.zip')+',F1RU.FontChoice.zip')
 & $csc @arguments
 Need ($LASTEXITCODE-eq0) 'Native launcher compilation failed.'
 $result=Join-Path $out 'UI_VERIFICATION.txt'

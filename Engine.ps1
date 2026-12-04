@@ -128,10 +128,13 @@ function ValidPublisher([string]$file,[string]$organization){
  return $sig.SignerCertificate.Subject -match ('(?:^|,\s*)O="'+[regex]::Escape($organization)+'"(?:,|$)')
 }
 function OpenExactPublisherGuard($profile){
- if($null -eq $profile.protected_signatures){return}
+ if($null -eq $profile.protected_signatures){
+  if($profile.game_version -ceq '1.27'){throw 'Missing required EA publisher policy.'}
+  return
+ }
  $name='EAAntiCheat.GameServiceLauncher.exe'
  $rules=@($profile.protected_signatures.PSObject.Properties)
- if($profile.platform -cne 'ea' -or $profile.game_version -cne '1.27' -or $profile.micro_compatibility -or
+ if($profile.platform -cnotin @('ea','steam') -or $profile.game_version -cne '1.27' -or $profile.micro_compatibility -or
     $rules.Count -ne 1 -or $rules[0].Name -cne $name -or $rules[0].Value -cne 'Electronic Arts, Inc.'){
   throw 'Неверное описание обязательной проверки подписи EA.'
  }
@@ -150,6 +153,76 @@ function OpenExactPublisherGuard($profile){
   return $held
  }catch{$held.Dispose();throw}
 }
+# The catalog describes whole-file identities, not paths, patch bytes or security policy.
+# Only a built-in exact Steam/EA localization template supplies those installation rules.
+function ClassicSteam127([string]$exe,[string]$dat){
+ # Negative diagnostic fingerprint only: never a stock or installation profile.
+ return ($exe -ceq '46009bd31f49d93a92d73cbd0b66131d2b37964a92da7293168d3c3a872d9389' -and $dat -ceq '070df27be57f5bd00c3b80d2c30773047a9c781d6ede7fc75556c2df8cf8cdc2')
+}
+function GetCatalogTuple([string]$exe,[string]$dat){
+ if(!('CatalogFeed' -as [type])){Add-Type -Path (Join-Path $PSScriptRoot 'CatalogFeed.cs')}
+ return [CatalogFeed]::Match($PSScriptRoot,$exe,$dat)
+}
+function BindCatalogProfile($templates,[string[]]$row,[string]$exe,[string]$dat){
+ if($row.Count -ne 5 -or $row[0] -cnotin @('steam','ea') -or $exe -cne $row[2] -or $dat -cnotin @($row[3],$row[4]) -or $row[3] -ceq $row[4]){throw 'Неверная пара файлов в каталоге совместимости.'}
+ for($i=1;$i -le 4;$i++){if($row[$i] -cnotmatch '\A[0-9a-f]{64}\z'){throw 'Неверный идентификатор профиля каталога.'}}
+ $matches=@($templates|Where-Object {$_.exe_sha256 -ceq $row[1]})
+ $existing=@($templates|Where-Object {$_.exe_sha256 -ceq $exe})
+ if($matches.Count -ne 1 -or $existing.Count -gt 1 -or ($existing.Count -eq 1 -and $existing[0].exe_sha256 -cne $row[1])){
+  throw 'Каталог не может заменить или переопределить встроенный профиль.'
+ }
+ $base=$matches[0]
+ if($base.platform -cne $row[0] -or $base.game_version -cne '1.27' -or $base.micro_compatibility -or $base.language_set){throw 'Для этого профиля нужен новый лаунчер.'}
+ $names=@($base.protected.PSObject.Properties.Name)
+ if($names.Count -ne 3 -or 'F1_25.exe' -cnotin $names -or 'EAAntiCheat.GameServiceLauncher.exe' -cnotin $names -or 'EAAntiCheat.cfg' -cnotin $names -or
+    @($base.protected.'F1_25.exe').Count -ne 1 -or @($base.protected.'F1_25.exe')[0] -cne $base.exe_sha256){throw 'Шаблон каталога не содержит обязательные проверки файлов.'}
+ # Work on a private in-memory copy only; all other protected digests and mandatory
+ # publisher rules remain as shipped. The new game EXE must also pass Authenticode.
+ $profile=$base|ConvertTo-Json -Depth 24 -Compress|ConvertFrom-Json
+ $profile.exe_sha256=$row[2];$profile.protected.'F1_25.exe'=@($row[2])
+ $profile.dat_original=$row[3];$profile.dat_installed=$row[4];$profile.accepted_dat=@()
+ $profile.backup_dir='.f1ru-v25-'+$row[3];$profile.steam_build=''
+ return $profile
+}
+function AssertCatalogArchive($profile,[string]$datHash,[string]$path){
+ # Independently derive the opposite whole-file hash in memory without creating
+ # a modified archive. Verify the expected local anchor bytes in the direction used.
+ $install=$datHash -ceq $profile.dat_original
+ if(!$install -and $datHash -cne $profile.dat_installed){throw 'Каталог: неизвестное состояние языкового архива.'}
+ $target=if($install){$profile.dat_installed}else{$profile.dat_original}
+ $file=[IO.File]::OpenRead($path);$src=[Security.Cryptography.SHA256]::Create();$dst=[Security.Cryptography.SHA256]::Create()
+ try{
+  if($file.Length -gt 1073741824 -or $file.Length -le 0){throw 'Каталог: размер языкового архива не поддерживается.'}
+  $buf=New-Object byte[] 1048576;$end=0L
+  $patches=@($profile.patches);if($patches.Count -le 0 -or $patches.Count -gt 512){throw 'Каталог: неверный встроенный шаблон ресурсов.'}
+  foreach($patch in ($patches+@($null))){
+   if($null -eq $patch){$off=$file.Length}else{$off=[long]$patch.offset}
+   if($off -lt $end -or $off -gt $file.Length){throw 'Каталог: архив не соответствует диапазонам встроенного шаблона.'}
+   while($file.Position -lt $off){
+    $n=$file.Read($buf,0,[int][Math]::Min([long]$buf.Length,$off-$file.Position))
+    if($n -le 0){throw 'Каталог: чтение архива прервано.'}
+    [void]$src.TransformBlock($buf,0,$n,$null,0);[void]$dst.TransformBlock($buf,0,$n,$null,0)
+   }
+   if($null -eq $patch){break}
+   $want=Hex $patch.before;$put=Hex $patch.after
+   if(!$install){$swap=$want;$want=$put;$put=$swap}
+   if($want.Length -ne $put.Length -or $want.Length -le 0 -or $want.Length -gt 4096 -or $off+$want.Length -gt $file.Length){throw 'Каталог: неверный встроенный диапазон перевода.'}
+   for($i=0;$i -lt $want.Length;$i++){if($file.ReadByte() -ne $want[$i]){throw 'Каталог: байты языкового ресурса не соответствуют проверенному шаблону.'}}
+   [void]$src.TransformBlock($want,0,$want.Length,$null,0);[void]$dst.TransformBlock($put,0,$put.Length,$null,0);$end=$file.Position
+  }
+  [void]$src.TransformFinalBlock($buf,0,0);[void]$dst.TransformFinalBlock($buf,0,0)
+  if([BitConverter]::ToString($src.Hash).Replace('-','').ToLowerInvariant() -cne $datHash -or
+     [BitConverter]::ToString($dst.Hash).Replace('-','').ToLowerInvariant() -cne $target){throw 'Каталог: контрольная сумма исходного или переведённого архива не совпала. Файлы сохранены.'}
+ }finally{$src.Dispose();$dst.Dispose();$file.Dispose()}
+}
+function HoldCatalogInputs($profile,$leases){
+ # Hold these signed/pinned, read-only files until the transaction finishes.
+ foreach($entry in $profile.protected.PSObject.Properties){
+  $path=Inside $entry.Name;$leases.Add([IO.File]::OpenRead($path))
+  if((Hash $path) -cnotin @($entry.Value)){throw ('Файл не соответствует профилю совместимости; исходный файл сохранён: '+$entry.Name)}
+ }
+ if(!(ValidPublisher (Inside 'F1_25.exe') 'Electronic Arts, Inc.')){throw 'Цифровая подпись F1_25.exe не подтверждает издателя EA. Файлы сохранены.'}
+}
 function HeaderCompatible($p,[string]$file){
  if(!$p.micro_compatibility -or $p.micro_compatibility.schema -ne 1){return $false}
  LoadCompatibility
@@ -167,7 +240,7 @@ function ResolveMicroArchive {
  $profile.backup_dir='.f1ru-v25-'+$result[0]
  Emit 'COMPATIBILITY PASS; изменены посторонние данные, ресурсы перевода совпадают. Резервная копия привязана к текущему архиву.'
 }
-$lock=$null;$txn=$null;$txnName=$null;$pendingPath=$null;$signatureHold=$null
+$lock=$null;$txn=$null;$txnName=$null;$pendingPath=$null;$signatureHold=$null;$catalogBound=$false;$catalogHolds=New-Object 'System.Collections.Generic.List[System.IDisposable]'
 try{
  $root=(Resolve-Path -LiteralPath $GamePath).Path.TrimEnd('\')
  if($TestMode -and !$root.StartsWith(([IO.Path]::GetFullPath($PSScriptRoot)+'\test-game'),[StringComparison]::OrdinalIgnoreCase)){throw 'Тестовый режим разрешён только для изолированной тестовой папки лаунчера.'}
@@ -175,6 +248,31 @@ try{
  $m=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'manifest.json')|ConvertFrom-Json
  $exeHash=Hash (Inside 'F1_25.exe')
  $profiles=@($m.native_profiles|Where-Object {$_.exe_sha256 -eq $exeHash})
+ # Prefer a complete built-in pair. A catalog row may extend an exact 1.27
+ # template, never overrule a built-in exact pair or an ambiguous selection.
+ $catalogDat=$null
+ if($profiles.Count -eq 0){$catalogDat=Hash (Inside 'game.dat')}
+ elseif($profiles.Count -eq 1 -and $profiles[0].game_version -ceq '1.27' -and !$profiles[0].micro_compatibility){
+  $candidate=$profiles[0];$dh=Hash (Inside 'game.dat')
+  if($dh -cnotin (@($candidate.dat_original,$candidate.dat_installed)+@($candidate.accepted_dat))){$catalogDat=$dh}
+ }
+ if($catalogDat){
+  if(ClassicSteam127 $exeHash $catalogDat){
+   Emit ('LOCAL_STATE classic_font exe_sha256='+$exeHash+' dat_sha256='+$catalogDat)
+   if($Action -eq 'prepare'){Emit 'FONT_CHECK_OK Классический шрифт v0.28 обнаружен. Для сохранения шрифта повторная установка не нужна. Файлы не изменены. Перевод и озвучка не проверялись.';$script:EngineExit=0;exit 0}
+   throw '[CLASSIC_FONT] game.dat соответствует варианту «Классический · v0.28» для Steam 1.27. Для сохранения шрифта менять файлы не требуется.'
+  }
+  try{$row=@(GetCatalogTuple $exeHash $catalogDat)}catch{Emit ('CATALOG_LOOKUP_ERROR exe_sha256='+$exeHash+' dat_sha256='+$catalogDat);throw}
+  if($row.Count){
+   $resolved=BindCatalogProfile $m.native_profiles $row $exeHash $catalogDat
+   AssertClosed;HoldCatalogInputs $resolved $catalogHolds
+   AssertCatalogArchive $resolved $catalogDat (Inside 'game.dat')
+   $profiles=@($resolved);$catalogBound=$true
+  }else{
+   # Evidence only: an absent catalog pair does not grant, deny or change the built-in micro-profile decision.
+   Emit ('CATALOG_MISS exe_sha256='+$exeHash+' dat_sha256='+$catalogDat)
+  }
+ }
  if($profiles.Count -eq 0){
   $profiles=@($m.native_profiles|Where-Object { !$_.language_set -and $_.micro_compatibility -and (ValidPublisher (Inside 'F1_25.exe') $_.micro_compatibility.publisher_organization) -and (HeaderCompatible $_ (Inside 'F1_25.exe')) })
   if($profiles.Count -eq 1){Emit 'COMPATIBILITY PASS; подпись EA действительна, индекс игровых ресурсов не изменён.'}
@@ -272,6 +370,7 @@ try{
   if(Test-Path -LiteralPath $p){$h=Hash $p;if($h -notin $allowed){throw ('Файл изменён другим инструментом: '+$file.target)}}
  }
  if($Action -ne 'restore'){foreach($p in $m.payload.PSObject.Properties){if((Hash (Payload $p.Name)) -ne $p.Value){throw ('Комплект повреждён: '+$p.Name)}}}
+ if($catalogBound){Emit ('CATALOG_PROFILE platform='+$profile.platform+' template=1.27 source=signed')}
  Emit ('PROFILE game='+$gameVersion+' records='+$languageRecords+' text='+$languageVersion+' channel='+$textChannel)
  if($Action -eq 'prepare'){Emit ('TRANSLATION '+$Translation+'; SHA256 '+$languageHash);Emit 'PREPARE PASS; комплект и сборка совместимы. Отдельные русские шрифты; исходные шрифты, EXE и античит сохраняются.';$script:EngineExit=0;exit 0}
  $txnName='.f1ru-transaction-'+[guid]::NewGuid().ToString('N');$txn=Inside $txnName;[IO.Directory]::CreateDirectory($txn)|Out-Null
@@ -291,7 +390,9 @@ try{
  if((Hash $dat) -ne $dh){throw 'Игра обновилась во время подготовки. Повторите проверку.'}
  foreach($name in $stockHashes.Keys){if((Hash (Inside $name)) -ne $stockHashes[$name]){throw 'Исходные ресурсы изменились во время подготовки.'}}
  $nextState=Join-Path $txn 'state-next.json'
- SaveJson $nextState @{schema=24;root=$root;status=$Action;version=$m.version;steam_build=$profile.steam_build;online_verified=$false;audio_files_changed=$false;translation_variant=$Translation;language_sha256=$languageHash;game_version=$gameVersion;language_records=$languageRecords;text_version=$languageVersion;update_channel=$textChannel}
+ $stateData=@{schema=24;root=$root;status=$Action;version=$m.version;steam_build=$profile.steam_build;online_verified=$false;audio_files_changed=$false;translation_variant=$Translation;language_sha256=$languageHash;game_version=$gameVersion;language_records=$languageRecords;text_version=$languageVersion;update_channel=$textChannel}
+ if($catalogBound){$stateData.game_version=$null;$stateData.template_game_version=$gameVersion;$stateData.catalog_exe_sha256=$exeHash}
+ SaveJson $nextState $stateData
  $entries=@();$committed=$false
  foreach($name in @(TargetNames)){
   $p=Inside $name;$before=CurrentHash $p;$exists=$null -ne $before;$saved=Join-Path $txn ('snapshot-'+$entries.Count)
@@ -344,6 +445,7 @@ finally{
  if($txnName -and $pendingPath -and !(Test-Path -LiteralPath $pendingPath)){try{CleanupTxn $txnName}catch{Emit ('Операция завершена; временные файлы сохранены: '+$_.Exception.Message)}}
  if($lock){$lock.Dispose()}
  if($signatureHold){$signatureHold.Dispose()}
+ foreach($lease in $catalogHolds){$lease.Dispose()}
  if($destination){
   [void](ResultDestination $destination)
   $result=[ordered]@{schema=1;action=$Action;gamePath=[IO.Path]::GetFullPath($GamePath).TrimEnd('\');translation=$Translation;exitCode=$script:EngineExit;output=($script:EngineMessages -join "`r`n")}

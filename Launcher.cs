@@ -21,7 +21,7 @@ static class TextEngineBridge {
  static void NoLinks(string path){string cursor=Path.GetFullPath(path);while(!String.IsNullOrEmpty(cursor)){if((File.Exists(cursor)||Directory.Exists(cursor))&&(File.GetAttributes(cursor)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылка в пути установки отклонена: "+cursor);cursor=Path.GetDirectoryName(cursor);}}
  internal sealed class RuntimeLease:IDisposable {
   readonly List<FileStream> streams=new List<FileStream>();
-  static readonly string[,] Pins=new string[,]{{"Engine.ps1","ba23b4a66eaca3dcfd8d1476f5ceb6ecedf71d1eaf0b83eaafca846fda8d3e7d"},{"Compatibility.cs","b033a17999d2781f333b300afc0645c0e72aa54a632ea481fcd37ed68e61c3f0"}};
+  static readonly string[,] Pins=new string[,]{{"Engine.ps1","6b8b9ada85bf5b1e408ecfd6b2af8b6ba59e87ae89b5e0e9cd0a0c8f94b8c8b2"},{"CatalogFeed.cs","6c268aaf7bd90025f0337c1ee426aed2b6c8bf74c32dd2d5cc25e995d49f7c40"},{"updates/catalog-seed.signed","e8bc2751cdc3e434fb2d6ffc6ff62b78313b3d9f6729f4b7f7c7567bad373f37"},{"Compatibility.cs","b033a17999d2781f333b300afc0645c0e72aa54a632ea481fcd37ed68e61c3f0"}};
   FileStream Hold(string home,string relative,long maximum){
    string full=Path.GetFullPath(Path.Combine(home,relative));if(!full.StartsWith(Path.GetFullPath(home).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("Файл вышел из папки комплекта.");NoLinks(full);
    var stream=new FileStream(full,FileMode.Open,FileAccess.Read,FileShare.Read);streams.Add(stream);if(stream.Length<=0||stream.Length>maximum)throw new IOException("Размер файла комплекта не прошёл проверку: "+relative);return stream;
@@ -31,7 +31,7 @@ static class TextEngineBridge {
    Mutation(action);
    for(int n=0;n<Pins.GetLength(0);n++)if(Hash(Hold(home,Pins[n,0],4194304))!=Pins[n,1])throw new IOException("Модуль установки изменён. Переоткройте исходный комплект: "+Pins[n,0]);
    Hold(home,"manifest.json",262144);var manifest=Updates.Read(Path.Combine(home,"manifest.json"));object raw;
-   if(Updates.InstallContractHash(manifest)!="96f5e9c3f73416510fb612fe377918cdc7b1e78d47594bfffa8306ae5c914fa3")throw new InvalidDataException("Описание установки изменено. Переоткройте исходный комплект лаунчера.");
+   if(Updates.InstallContractHash(manifest)!="4f591a878425794b012767f96e293b451c231282a95cfdd18f37bc3f39eea309")throw new InvalidDataException("Описание установки изменено. Переоткройте исходный комплект лаунчера.");
    Updates.ValidateMutableText(manifest,"0.15.6","96b28cbdbb82508b66c6ccc6c829501561237895d9c622512e169d5e66022161",new string[]{"8b39a89c1b88a7b4fead950e5ade103e4f0905ac38d19bb41376575488dd3347","d4c577bdc47540bd32f17c5f63045afd92445d41cad1cd9ddce4150e940db78d","1cf0970adfdf681b0d6e6a0501943106de2f010c241dad6f846143242d760c94","5b1a60cb2295794104144e3e40630b2472883ec1f077e261cd3f7852d81e9d7f","8c06bf5882fb185b4864f8e412f2de6d8bd6eb5087e88c99626113b489fee6fa","1dbf258f4707857fd37414f680dcdd54167ca89b4d0f6b4f99a40f32740d13e8","cfe0a0bb5db47707c9822572c62fcf206d351a9f2cef82a999777c449aac905e","6a3b951d07d3b77dfdced827e0d1422dfa49bc82868c5101075153a7ef84fe7e","e121be4a39a786c8e28a64fd190bf17e2a02b68140b1b28adcae81eee9da1c05","1f6c91f1cc7d1ffa13508e74ca08e65d504f8288f5fa98208794372c788e112b","45199bc7188adabce90453509bdab95b1fcfa2f41ad5092a859f815f105a50cb"});
    if(action=="restore")return; // Restore reads verified game backups, not installation payloads.
    if(!manifest.TryGetValue("payload",out raw)||!(raw is Dictionary<string,object>))throw new InvalidDataException("В комплекте отсутствует список ресурсов.");
@@ -150,12 +150,14 @@ sealed partial class Launcher : Form {
  [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool ReleaseCapture();
  [System.Runtime.InteropServices.DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
 
- ModalShade shade;Panel header,footer;Button settingsButton,voiceButton,moreButton,folderButton,installCancel,restoreCancel,journal;ComboBox settingsVoice;Label dialogStatus,operationTitle,successText,settingsPathError;ContextMenuStrip moreMenu;Image headerMark;bool installed,changingVoice,overlayOpen,previewPending,loadingFolder,folderAmbiguous;string folderPreferencePath;Control returnFocus;
+ ModalShade shade;Panel header,footer;Button settingsButton,voiceButton,moreButton,folderButton,installCancel,restoreCancel,journal;ComboBox settingsVoice;TextBox dialogStatus;Label errorHint,operationTitle,successText,settingsPathError;ContextMenuStrip moreMenu;Image headerMark;bool installed,changingVoice,overlayOpen,previewPending,loadingFolder,folderAmbiguous;string folderPreferencePath;Control returnFocus;
  Launcher(bool testMode){
   testing=testMode;string prefs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Karsvein","F1RU");translationPreferencePath=Path.Combine(prefs,"text-variant.txt");voicePreferencePath=Path.Combine(prefs,"voice-language.txt");folderPreferencePath=Path.Combine(prefs,"game-folder.txt");
   Glyphs.Load(home);Text="F1 25 · На русском · 0.33.2 · новый интерфейс";AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;ClientSize=new Size(960,640);FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.CenterScreen;BackColor=Theme.Background;ForeColor=Theme.Ink;Font=new Font("Segoe UI",10.5f);DoubleBuffered=true;KeyPreview=true;
   string hero=Path.Combine(home,"assets","redesign","hero-branded.png"),mark=Path.Combine(home,"assets","redesign","header-source.jpg");if(File.Exists(hero))using(var image=Image.FromFile(hero))backdrop=new Bitmap(image);if(File.Exists(mark))using(var image=Image.FromFile(mark))headerMark=new Bitmap(image);
   header=new Panel{Bounds=new Rectangle(0,0,960,48),BackColor=Theme.Background};Controls.Add(header);header.Paint+=(a,e)=>{var saved=e.Graphics.Save();e.Graphics.ScaleTransform(header.Width/960f,header.Height/48f);if(headerMark!=null)e.Graphics.DrawImage(headerMark,new Rectangle(34,16,118,18),54,26,188,29,GraphicsUnit.Pixel);using(var pen=new Pen(accent))e.Graphics.DrawLine(pen,171,16,171,34);e.Graphics.Restore(saved);};header.MouseDown+=DragWindow;
+  careButton=ButtonAt(header,"Состояние игры",348,7,166,34,false);
+  ((UiButton)careButton).Navigation=true;careButton.Click+=(a,e)=>ShowPage("care");
   voiceButton=ButtonAt(header,"Озвучка",520,7,124,34,false,0xf611);((UiButton)voiceButton).Navigation=true;voiceButton.Click+=(a,e)=>ShowPage("voice");
   settingsButton=ButtonAt(header,"Параметры",650,7,140,34,false,0xf3e5);((UiButton)settingsButton).Navigation=true;settingsButton.Click+=(a,e)=>ShowPage("settings");
   moreButton=ButtonAt(header,"Ещё",797,7,70,34,false);((UiButton)moreButton).Navigation=true;moreButton.Click+=(a,e)=>moreMenu.Show(moreButton,new Point(0,moreButton.Height));
@@ -172,10 +174,10 @@ sealed partial class Launcher : Form {
   folderButton=ButtonAt(footer,"Папка игры",450,25,190,39,false,0xf3d8);((UiButton)folderButton).Navigation=true;folderButton.Click+=(a,e)=>ShowPage("settings");
   prepare=ButtonAt(footer,"Проверить игру",676,19,260,49,true);prepare.Font=new Font("Segoe UI",13,FontStyle.Bold);prepare.Click+=(a,e)=>PrimaryAction();
   shade=new ModalShade{Bounds=new Rectangle(0,0,960,640),Visible=false,TabStop=false};Controls.Add(shade);
-  pages["install"]=new Panel();BuildInstall();LoadGameFolder();BuildVoice();BuildUpdates();BuildRestore();BuildHelp();BuildLog();BuildAbout();BuildResultPages();
+  pages["install"]=new Panel();BuildInstall();LoadGameFolder();BuildVoice();BuildUpdates();BuildRestore();BuildHelp();BuildLog();BuildAbout();BuildResultPages();BuildCare();
   RefreshTranslation();RefreshVoice();RefreshVersions();ShowPage("install");RefreshControls();
   Activated+=(a,e)=>{if(!busy)RefreshVoice();};
-  Shown+=(a,e)=>{if(path.Text.Length==0||folderAmbiguous)ShowPage("settings");else prepare.Focus();};
+  Shown+=(a,e)=>{if(path.Text.Length==0||folderAmbiguous)ShowPage("settings");else if(!testing&&!PendingUpdate)ScanCare(true,false);else prepare.Focus();if(!testing&&autoProfiles.Checked)CheckProfiles();};
  }
  void LoadGameFolder(){
   loadingFolder=true;
@@ -201,9 +203,13 @@ sealed partial class Launcher : Form {
  void ShowPage(string id){
   if(!pages.ContainsKey(id)||busy&&id!="progress")return;
   bool main=id=="install";if(!main&&!overlayOpen){var focused=FocusedChild(this);if(focused!=null)returnFocus=focused;CaptureShade();}
+  if(id=="care"){
+   careRepair.Enabled=careFonts.Enabled=!PendingUpdate&&path.Text.Trim().Length>0;
+   if(!String.Equals(careGame,path.Text.Trim(),StringComparison.OrdinalIgnoreCase))careSummary.Text="Нажмите «Сравнить файлы» для выбранной папки.";
+  }
   currentPage=id;foreach(var item in pages)if(item.Key!="install")item.Value.Visible=item.Key==id;overlayOpen=!main;shade.Visible=!main;if(overlayOpen)shade.BringToFront();RefreshControls();
   if(!main){
-   shade.BringToFront();pages[id].BringToFront();if(id=="log")logBox.Text=lastLog;
+   shade.BringToFront();pages[id].BringToFront();if(id=="log")RenderJournal(false);
    Control focus=id=="settings"?(Control)path:id=="confirm"?(Control)installCancel:id=="restore"?restoreCancel:id=="updates"?(downloadRelease.Visible?(Control)downloadRelease:checkUpdate):null;
    if(focus!=null&&focus.CanSelect)focus.Select();else foreach(Control child in pages[id].Controls)if(child.Enabled&&child.CanSelect){child.Select();break;}
   }else if(returnFocus!=null&&returnFocus.CanFocus)returnFocus.Focus();else prepare.Focus();
@@ -212,9 +218,84 @@ sealed partial class Launcher : Form {
  void PrimaryAction(){if(busy)return;returnFocus=prepare;if(path.Text.Trim().Length==0){ShowPage("settings");return;}if(PendingUpdate){ShowPage("updates");return;}if(installed){ShowPage("updates");return;}if(!prepared){if(!testing)Run("prepare");return;}ShowPage("confirm");}
  ComboBox ComboAt(Control parent,int x,int y,int width,string name){var c=new ComboBox{Bounds=new Rectangle(x,y,width,32),DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(34,38,43),ForeColor=Theme.Ink,Font=Font,AccessibleName=name,DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=25};parent.Controls.Add(c);c.DrawItem+=(a,e)=>{if(e.Index<0)return;using(var b=new SolidBrush((e.State&DrawItemState.Selected)!=0?Color.FromArgb(51,56,63):c.BackColor))e.Graphics.FillRectangle(b,e.Bounds);TextRenderer.DrawText(e.Graphics,c.Items[e.Index].ToString(),c.Font,new Rectangle(e.Bounds.X+8,e.Bounds.Y,e.Bounds.Width-14,e.Bounds.Height),Theme.Ink,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);};return c;}
  void BrowseFolder(){if(busy||testing)return;using(var d=new FolderBrowserDialog()){d.Description="Выберите папку установленной F1 25 (с game.dat и F1_25.exe)";if(Directory.Exists(path.Text))d.SelectedPath=path.Text;if(d.ShowDialog(this)==DialogResult.OK)path.Text=d.SelectedPath;}}
+ TextBox careSummary;
+ Button careRepair,careFonts,careOnline,careButton;
+ CheckBox autoProfiles;
+ Label onlineState;
+ bool onlineBusy;
+ string careGame="";
+ void BuildCare(){
+  var p=Page("care","Состояние игры",566,760);
+  LabelAt(p,"Сравнение при запуске и по кнопке. Подробности прошлых проверок — в журнале.",24,64,712,30,10,FontStyle.Regular,muted);
+  careSummary=new TextBox{Bounds=new Rectangle(24,100,712,220),ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,WordWrap=true,BackColor=Theme.Background,ForeColor=Theme.Ink,BorderStyle=BorderStyle.FixedSingle,AccessibleName="Изменения файлов",Text="Выберите папку игры и нажмите «Сравнить файлы»."};p.Controls.Add(careSummary);
+  ButtonAt(p,"Сравнить файлы",24,334,208,40,false).Click+=(s,e)=>ScanCare(false,false);
+  careRepair=ButtonAt(p,"Исправить проблемы",242,334,260,40,true);
+  careRepair.Click+=(s,e)=>ScanCare(false,true);
+  careFonts=ButtonAt(p,"Шрифты",512,334,224,40,false);
+  careFonts.Click+=(s,e)=>{
+   if(busy||PendingUpdate)return;
+   try{FontChoice.Show(this,home,path.Text.Trim(),testing);}
+   catch(Exception ex){RecordUiFailure("fonts.open",ex);MessageBox.Show(this,ex.Message,"Шрифты");}
+   if(!testing){InvalidatePreparation();ScanCare(false,false);}
+  };
+  autoProfiles=new CheckBox{Bounds=new Rectangle(24,395,470,30),Text="При запуске проверять подписанные профили на GitHub",Checked=!testing&&SupportDiagnostics.OnlineEnabled(),ForeColor=Theme.Ink};p.Controls.Add(autoProfiles);
+  autoProfiles.Click+=(s,e)=>{if(testing)return;try{SupportDiagnostics.SetOnline(autoProfiles.Checked);if(autoProfiles.Checked)CheckProfiles();else onlineState.Text="Автопроверка отключена. Локальный каталог сохранён.";}catch(Exception ex){autoProfiles.Checked=SupportDiagnostics.OnlineEnabled();onlineState.Text=ex.Message;}};
+  careOnline=ButtonAt(p,"Проверить профили",512,388,224,38,false);careOnline.Click+=(s,e)=>CheckProfiles();
+  onlineState=LabelAt(p,"Без подключения используется локальный каталог. Отчёты не отправляются.",24,433,712,48,10,FontStyle.Regular,muted);
+  ButtonAt(p,"Обновить текст перевода",24,498,344,40,false).Click+=(s,e)=>ShowPage("updates");
+  ButtonAt(p,"Журнал и отчёт",392,498,344,40,false).Click+=(s,e)=>ShowPage("log");
+ }
+ void CheckProfiles(){
+  if(testing||onlineBusy)return;
+  onlineBusy=true;careOnline.Enabled=false;onlineState.Text="Проверяем подписанный каталог GitHub…";
+  ThreadPool.QueueUserWorkItem(delegate{
+   string op=SupportDiagnostics.Begin("catalog","github",""),message;
+   try{message=OnlineProfiles.Check(home,CatalogFeed.Import);SupportDiagnostics.End(op,0,message,null);}
+   catch(Exception ex){message="Локальный каталог сохранён. "+ex.Message;SupportDiagnostics.End(op,-1,message,ex);}
+   if(!IsDisposed&&IsHandleCreated)try{BeginInvoke((Action)delegate{onlineBusy=false;careOnline.Enabled=true;onlineState.Text=message;contactTips.SetToolTip(onlineState,message);});}catch(InvalidOperationException){}
+  });
+ }
+ static string SaveCareCopy(string package,string game){
+  using(var lease=new TextEngineBridge.RuntimeLease(package))return TranslationRepair.Run(package,game,false);
+ }
+ void ScanCare(bool startup,bool repair){
+  if(testing||busy)return;
+  string game=path.Text.Trim();
+  if(game.Length==0){ShowPage("settings");return;}
+  if(repair&&(PendingUpdate||!Confirm("Восстановить перевод?","Закройте игру. Восстановим только текст и шрифты из проверенной копии. Ручные правки могут быть заменены. Прежние файлы сохраним. Настройки и озвучку не меняем.")))return;
+  InvalidatePreparation();
+  bool snapshot=!PendingUpdate;
+  busy=true;RefreshControls();SetStatus(repair?"Восстанавливаем перевод…":"Сравниваем файлы…","Проверяем локальные файлы. Дождитесь результата.",accent);
+  ThreadPool.QueueUserWorkItem(delegate{
+   string op=SupportDiagnostics.Begin("care",repair?"repair":"compare",game),result="",title="Файлы проверены";bool ok=true;
+   try{
+    if(repair){
+     SupportDiagnostics.Stage(op,"repair.verify","Проверка резервной копии и состояния игры");
+     using(var lease=new TextEngineBridge.RuntimeLease(home))result=TranslationRepair.Run(home,game,true)+"\r\n\r\n";
+     SupportDiagnostics.Stage(op,"repair.result",result);title="Восстановление проверено";
+    }
+    SupportDiagnostics.Stage(op,"inventory.compare","Сравнение со снимком этой установки");
+    string comparison=SupportDiagnostics.CompareGame(home,game,SupportDiagnostics.CareDirectory());
+    result+=comparison;
+    if(snapshot){
+     SupportDiagnostics.Stage(op,"backup.verify","Проверка локальной копии перевода");
+     result+="\r\n"+SaveCareCopy(home,game);
+    }
+    SupportDiagnostics.End(op,0,result,null);
+   }catch(Exception ex){ok=false;title="Нужна проверка";result+="\r\n"+StartupDiagnostics.Message(ex);SupportDiagnostics.End(op,-1,result,ex);}
+   if(!IsDisposed&&IsHandleCreated)try{BeginInvoke((Action)delegate{
+    busy=false;careGame=game;careSummary.Text=SupportDiagnostics.Redact(result.Trim());careSummary.Select(0,0);careSummary.ScrollToCaret();
+    lastLog=result;RefreshControls();
+    string first=careSummary.Text.Split('\r','\n')[0];
+    if(startup){var parts=careSummary.Text.Split(new[]{"\r\n"},StringSplitOptions.None);if(parts.Length>1&&parts[1].StartsWith("С прошлого")&&!parts[1].Contains("файлов: 0."))title="Есть изменения · Состояние игры";}
+    SetStatus(title,first,ok?muted:accent);ShowPage(startup?"install":"care");
+   });}catch(InvalidOperationException){}
+  });
+ }
+
  void BuildInstall(){var p=Page("settings","Параметры",500);
   LabelAt(p,"Папка F1 25",24,75,500,24,10.5f,FontStyle.Regular,muted);path=new TextBox{Bounds=new Rectangle(24,104,460,28),BorderStyle=BorderStyle.FixedSingle,Font=Font,BackColor=Color.FromArgb(34,38,43),ForeColor=Theme.Ink,AccessibleName="Папка игры F1 25"};p.Controls.Add(path);
-  path.TextChanged+=(a,e)=>{installed=false;InvalidatePreparation();ready.Checked=false;if(settingsPathError!=null){settingsPathError.Text="";settingsPathError.Visible=false;}RefreshTranslation();RefreshControls();RefreshVoice();if(!loadingFolder)SetStatus(path.Text.Length==0?"Выберите папку игры":"Нужна проверка файлов",path.Text.Length==0?"Укажите папку установленной F1 25":"Путь изменён · проверьте совместимость",muted);contactTips.SetToolTip(path,path.Text);if(folderButton!=null)contactTips.SetToolTip(folderButton,path.Text);};
+  path.TextChanged+=(a,e)=>{if(!loadingFolder)folderAmbiguous=false;careGame="";installed=false;InvalidatePreparation();ready.Checked=false;if(settingsPathError!=null){settingsPathError.Text="";settingsPathError.Visible=false;}RefreshTranslation();RefreshControls();RefreshVoice();if(!loadingFolder)SetStatus(path.Text.Length==0?"Выберите папку игры":"Нужна проверка файлов",path.Text.Length==0?"Укажите папку установленной F1 25":"Путь изменён · проверьте совместимость",muted);contactTips.SetToolTip(path,path.Text);if(folderButton!=null)contactTips.SetToolTip(folderButton,path.Text);};
   browse=ButtonAt(p,"",492,100,44,36,false,0xf3d8);browse.AccessibleName="Выбрать папку игры";browse.Click+=(a,e)=>BrowseFolder();
   settingsPathError=LabelAt(p,"",24,137,512,22,10.5f,FontStyle.Regular,accent);settingsPathError.AutoEllipsis=true;settingsPathError.Visible=false;settingsPathError.AccessibleName="Ошибка выбора папки игры";
   LabelAt(p,"Вариант перевода",24,161,500,24,10.5f,FontStyle.Regular,muted);translation=ComboAt(p,24,191,512,"Вариант перевода");translation.Items.AddRange(new object[]{"Русский перевод","Русский + имена на английском"});translation.SelectedIndex=!testing&&TranslationVariants.Load(translationPreferencePath)==TranslationVariants.OriginalNames?1:0;
@@ -248,7 +329,8 @@ sealed partial class Launcher : Form {
   if(translationHint!=null)translationHint.Text=original?"Пилоты, команды и трассы — как в оригинале.\nОстальной текст и субтитры — на русском.":"Обычная русская версия текста.\nШрифты и выбор озвучки не меняются.";
   if(updateMessage!=null){
    if(detectedProfile==null)updateMessage.Text="Сначала проверьте совместимость игры\nна вкладке «Установка». Версия и канал\nтекста определяются для выбранной папки.";
-   else if(!detectedProfile.Stable)updateMessage.Text="F1 25 "+detectedProfile.GameVersion+" · текст "+detectedProfile.TextVersion+".\nЭтот перевод обновляется только новым\nEXE лаунчера через Releases на GitHub.\nКанал текста 1.26 к этой версии не применяется.";
+   else if(detectedProfile.CatalogPlatform!=null)updateMessage.Text="Каталог подтвердил совместимость с профилем "+detectedProfile.GameVersion+". Языковые файлы для этой сборки уже входят в комплект.";
+   else if(!detectedProfile.Stable)updateMessage.Text=detectedProfile.DisplayGame+" · текст "+detectedProfile.TextVersion+".\nЭтот перевод обновляется только новым\nEXE лаунчера через Releases на GitHub.\nКанал текста 1.26 к этой версии не применяется.";
    else updateMessage.Text=original?"Вариант с оригинальными именами входит в\nновый EXE лаунчера. Обновляйте его через\nReleases на GitHub. Обычный канал текста\nне заменяет этот вариант.":"Подтверждена F1 25 "+detectedProfile.GameVersion+".\nНажмите «Проверить обновления».\nОбновляется обычный русский перевод.";
   }
   RefreshVersions();
@@ -316,13 +398,52 @@ sealed partial class Launcher : Form {
  }
  void BuildRestore(){var p=Page("restore","Вернуть оригинал",340);LabelAt(p,"Будет восстановлен исходный game.dat.\nРусский текст и дополнительный шрифт удалятся.\n\nСохранения и резервная копия останутся.\nШтатные шрифты не меняются. Закройте игру.",24,79,512,149,11,FontStyle.Regular,muted);restoreCancel=ButtonAt(p,"Отмена",24,277,166,40,false);restoreCancel.Click+=(a,e)=>ShowPage("install");restore=ButtonAt(p,"Восстановить оригинал",206,277,330,40,true);restore.Click+=(a,e)=>{if(!testing)Run("restore");};}
  void BuildHelp(){var p=Page("help","Инструкция",500,640);var steam=ButtonAt(p,"Steam",24,72,140,34,false);var ea=ButtonAt(p,"EA app",176,72,140,34,false);var text=LabelAt(p,"",24,125,592,276,11,FontStyle.Regular,muted);Action<bool> show=steamClient=>{((UiButton)steam).Selected=steamClient;((UiButton)ea).Selected=!steamClient;text.Text="1. Выберите язык игры в клиенте:\n   "+(steamClient?"Steam → F1 25 → Свойства → Общие → Язык.":"EA app → F1 25 → Управление → Свойства → Язык.")+"\n2. Выберите English либо Japanese. Дождитесь загрузки.\n3. Закройте игру. Укажите её папку в «Параметрах».\n4. Проверьте совместимость и установите перевод.\n5. Запускайте игру через свой клиент.\n\nШрифт входит в этот EXE.\nЯпонский также поддерживается, но не обязателен.\n\nВ аудионастройках игры проверьте язык радио и комментариев.";steam.Invalidate();ea.Invalidate();};steam.Click+=(a,e)=>show(true);ea.Click+=(a,e)=>show(false);show(true);var guide=ButtonAt(p,"Руководство в Steam",24,436,592,40,false,0xf194);guide.Click+=(a,e)=>OpenContact(GuideUrl);}
+ UiButton currentTab,historyTab;
+ TextBox logFind,reportNote;
+ Label journalHint;
+ bool historyVisible;
  void BuildLog(){
-  var p=Page("log","Журнал и отчёт",520,720);
-  LabelAt(p,"Отчёт сохраняется только на вашем компьютере. Перед отправкой\nпросмотрите архив: личные пути скрыты, голоса и игровые файлы не включены.",24,70,672,47,10.5f,FontStyle.Regular,muted);
-  logBox=new TextBox{Bounds=new Rectangle(24,130,672,290),Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false,BorderStyle=BorderStyle.FixedSingle,BackColor=Color.FromArgb(17,19,21),ForeColor=Theme.Ink,Font=new Font("Consolas",10.5f),Text=lastLog,AccessibleName="Последняя операция"};p.Controls.Add(logBox);
-  details=ButtonAt(p,"Копировать журнал",24,453,290,40,false);details.Click+=(a,e)=>{if(testing)return;try{Clipboard.SetText(SupportDiagnostics.Redact(lastLog));}catch(Exception ex){RecordUiFailure("clipboard",ex);lastLog=ex.Message;logBox.Text=lastLog;}};
-  saveReport=ButtonAt(p,"Сохранить отчёт",330,453,366,40,true);saveReport.Click+=(a,e)=>SaveSupportReport();
+  var p=Page("log","Журнал и отчёт",592,800);
+  LabelAt(p,SupportDiagnostics.BuildLabel(),24,58,306,25,10,FontStyle.Bold,Theme.Ink);
+  LabelAt(p,"ZIP хранится на компьютере. Перед отправкой проверьте его.",332,58,444,25,9.5f,FontStyle.Regular,muted);
+  currentTab=(UiButton)ButtonAt(p,"Последний результат",24,90,178,34,false);
+  historyTab=(UiButton)ButtonAt(p,"История операций",208,90,166,34,false);
+  currentTab.Click+=(a,e)=>RenderJournal(false);historyTab.Click+=(a,e)=>RenderJournal(true);
+  var refresh=ButtonAt(p,"Обновить",380,90,104,34,false);refresh.Click+=(a,e)=>RenderJournal(historyVisible);
+  logFind=new TextBox{Bounds=new Rectangle(500,94,178,26),MaxLength=160,BackColor=Theme.Background,ForeColor=Theme.Ink,BorderStyle=BorderStyle.FixedSingle,AccessibleName="Поиск по открытому журналу"};p.Controls.Add(logFind);
+  contactTips.SetToolTip(logFind,"Ctrl+F — поиск, Enter или F3 — следующее совпадение");
+  logFind.KeyDown+=(a,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;FindInJournal();}};
+  var find=ButtonAt(p,"Найти",684,90,92,34,false);find.Click+=(a,e)=>FindInJournal();
+  logBox=new TextBox{Bounds=new Rectangle(24,136,752,258),Multiline=true,ReadOnly=true,HideSelection=false,ScrollBars=ScrollBars.Vertical,WordWrap=true,BorderStyle=BorderStyle.FixedSingle,BackColor=Color.FromArgb(17,19,21),ForeColor=Theme.Ink,Font=new Font("Consolas",10.5f),AccessibleName="Последний результат"};p.Controls.Add(logBox);
+  LabelAt(p,"Комментарий для ZIP (необязательно): что сделали, чего ожидали и что произошло. Без паролей.",24,405,752,23,10,FontStyle.Regular,muted);
+  reportNote=new TextBox{Bounds=new Rectangle(24,432,752,54),Multiline=true,AcceptsReturn=true,MaxLength=1500,ScrollBars=ScrollBars.Vertical,WordWrap=true,BorderStyle=BorderStyle.FixedSingle,BackColor=Theme.Background,ForeColor=Theme.Ink,AccessibleName="Комментарий к отчёту, до 1500 символов"};p.Controls.Add(reportNote);
+  journalHint=LabelAt(p,"",24,494,752,30,10,FontStyle.Regular,muted);journalHint.AutoEllipsis=true;
+  details=ButtonAt(p,"Копировать открытый раздел",24,532,366,40,false);
+  details.Click+=(a,e)=>{if(testing)return;try{Clipboard.SetText(JournalForCopy());JournalHint("Текст раздела скопирован. Комментарий добавляется только в ZIP.");}catch(Exception ex){RecordUiFailure("clipboard",ex);MessageBox.Show(this,"Журнал остался в окне. Повторите копирование или сохраните отчёт.","Буфер обмена недоступен");}};
+  saveReport=ButtonAt(p,"Сохранить отчёт",402,532,374,40,true);saveReport.Click+=(a,e)=>SaveSupportReport();
+  RenderJournal(false);
  }
+ void JournalHint(string text){journalHint.Text=text;contactTips.SetToolTip(journalHint,text);}
+ void RenderJournal(bool history){
+  historyVisible=history;currentTab.Primary=!history;historyTab.Primary=history;
+  currentTab.Invalidate();historyTab.Invalidate();
+  string text=history?SupportDiagnostics.HistoryText():lastLog;
+  logBox.AccessibleName=history?"История операций":"Последний результат";
+  logBox.Text=String.IsNullOrWhiteSpace(text)?"Записей пока нет.":SupportDiagnostics.Redact(text).Replace("\r\n","\n").Replace("\n","\r\n");
+  logBox.Select(0,0);logBox.ScrollToCaret();
+  JournalHint(history?"Сначала новые операции. Ctrl+F — поиск, F3 — следующее совпадение.":"Для разбора ошибки сохраните ZIP: в него войдут история и диагностика.");
+ }
+ void FindInJournal(){
+  string query=logFind.Text,text=logBox.Text;
+  if(String.IsNullOrWhiteSpace(query)){JournalHint("Введите текст или код ошибки для поиска.");logFind.Focus();return;}
+  int start=Math.Min(text.Length,logBox.SelectionStart+logBox.SelectionLength);
+  int index=text.IndexOf(query,start,StringComparison.OrdinalIgnoreCase);bool wrapped=index<0;
+  if(wrapped)index=text.IndexOf(query,StringComparison.OrdinalIgnoreCase);
+  if(index<0){JournalHint("В открытом разделе совпадений нет.");return;}
+  logBox.Select(index,query.Length);logBox.ScrollToCaret();logBox.Focus();
+  JournalHint((wrapped?"Поиск продолжен с начала. ":"")+"F3 — следующее совпадение.");
+ }
+ string JournalForCopy(){return SupportDiagnostics.BuildLabel()+"\r\n"+SupportDiagnostics.Redact(logBox.Text);}
  void RecordUiFailure(string action,Exception ex){if(testing)return;string op=SupportDiagnostics.Begin("launcher",action,path==null?"":path.Text.Trim());SupportDiagnostics.End(op,-1,"Ошибка интерфейса.",ex);}
  void SaveSupportReport(){
   if(testing||busy||reportBusy)return;
@@ -332,65 +453,88 @@ sealed partial class Launcher : Form {
   }
   // Existing files are never replaced by the exporter, even after a dialog confirmation.
   if(File.Exists(destination)){MessageBox.Show(this,"Выберите новое имя: существующий отчёт останется без изменений.","Сохранить отчёт");return;}
-  string game=path.Text.Trim(),latest=lastLog;reportBusy=true;busy=true;RefreshControls();SetStatus("Собираем отчёт…","Читаем сведения о программе и последних операциях. Файлы игры не меняются.",accent);
+  string game=path.Text.Trim(),latest=lastLog,note=reportNote.Text.Trim();reportNote.Enabled=false;reportBusy=true;busy=true;RefreshControls();SetStatus("Собираем отчёт…","Читаем сведения о программе и последних операциях. Файлы игры не меняются.",accent);
   ThreadPool.QueueUserWorkItem(delegate{
    string result=null;Exception failure=null;
-   try{result=SupportDiagnostics.Export(destination,home,game,latest);}catch(Exception ex){failure=ex;RecordReportFailure(ex);}
+   try{result=SupportDiagnostics.ExportWithNote(destination,home,game,latest,note);}catch(Exception ex){failure=ex;RecordReportFailure(ex);}
    if(!IsDisposed)BeginInvoke((Action)delegate{
-    busy=false;reportBusy=false;RefreshControls();ShowPage("log");
-    if(failure==null){logBox.Text=lastLog+"\r\n\r\nОтчёт сохранён: "+result+"\r\nПередайте этот ZIP разработчику вместе с описанием действий и ожидаемого результата.";SetStatus("Отчёт сохранён",result,green);}
+    busy=false;reportBusy=false;reportNote.Enabled=true;RefreshControls();ShowPage("log");
+    if(failure==null){reportNote.Clear();JournalHint("Отчёт сохранён: "+result);SetStatus("Отчёт сохранён",result,green);}
     else{SetStatus("Отчёт не сохранён",StartupDiagnostics.Message(failure),accent);MessageBox.Show(this,StartupDiagnostics.Message(failure)+"\n\nВыберите другую доступную папку и повторите сохранение.","Сохранить отчёт");}
    });
   });
  }
  static void RecordReportFailure(Exception ex){string operation=SupportDiagnostics.Begin("diagnostics","export","");SupportDiagnostics.End(operation,-1,"Сохранение отчёта прервано.",ex);}
- void BuildAbout(){var p=Page("about","О проекте",450);LabelAt(p,"F1 25 — русский текст и субтитры\nАвтор и разработчик: Karsvein\nЛаунчер 0.33.2 · новый интерфейс\n\nТочные профили: 1.18, 1.20, 1.24, 1.26, 1.27.\nШрифт входит в этот EXE.\nШтатные шрифты, EXE и античит не меняются.\nЗамечания к переводу: EDITORIAL_NOTES.json.",24,79,512,218,11,FontStyle.Regular,muted);var git=ButtonAt(p,"GitHub · исходный код и релизы",24,304,512,40,false,0xf3ed);git.Click+=(a,e)=>OpenContact(TextUpdate.Repository);
+ void BuildAbout(){var p=Page("about","О проекте",450);LabelAt(p,"F1 25 — русский текст и субтитры\nАвтор и разработчик: Karsvein\nЛаунчер "+TextUpdate.LauncherVersion+"\n"+SupportDiagnostics.BuildLabel()+"\n\nТочные профили: 1.18, 1.20, 1.24, 1.26, 1.27.\nШрифт входит в этот EXE.\nШтатные шрифты, EXE и античит не меняются.\nЗамечания к переводу: EDITORIAL_NOTES.json.",24,79,512,218,11,FontStyle.Regular,muted);var git=ButtonAt(p,"GitHub · исходный код и релизы",24,304,512,40,false,0xf3ed);git.Click+=(a,e)=>OpenContact(TextUpdate.Repository);
   ContactAt(p,"Telegram",24,366,0xf5b3,TelegramUrl);ContactAt(p,"Steam",200,366,0xf6c1,SteamUrl);ContactAt(p,"Почта",376,366,0xf32c,MailUrl);
  }
  void ContactAt(Control parent,string title,int x,int y,int glyph,string url){var b=ButtonAt(parent,title,x,y,160,40,false,glyph);contactTips.SetToolTip(b,url);b.Click+=(a,e)=>OpenContact(url);}
- void BuildResultPages(){var p=Page("error","Операция не завершена",340);dialogStatus=LabelAt(p,"",24,81,512,155,11,FontStyle.Regular,muted);var log=ButtonAt(p,"Журнал",24,276,132,40,false,0xf444);log.Click+=(a,e)=>ShowPage("log");errorReport=ButtonAt(p,"Сохранить отчёт",168,276,212,40,false);errorReport.Click+=(a,e)=>SaveSupportReport();var ok=ButtonAt(p,"Хорошо",392,276,144,40,true);ok.Click+=(a,e)=>ShowPage("install");p=Page("success","Готово",300,520);successText=LabelAt(p,"",24,81,472,120,11,FontStyle.Regular,muted);var done=ButtonAt(p,"На главный экран",24,237,472,40,true);done.Click+=(a,e)=>ShowPage("install");p=Page("progress","Выполняется операция",270,520);operationTitle=LabelAt(p,"",24,81,472,30,13,FontStyle.Bold,Theme.Ink);LabelAt(p,"Не закрывайте лаунчер. Исходные файлы сохраняются.\nИгра автоматически не запускается.",24,126,472,60,11,FontStyle.Regular,muted);progress=new ProgressBar{Bounds=new Rectangle(24,216,472,4),Style=ProgressBarStyle.Marquee,MarqueeAnimationSpeed=30,Visible=false};p.Controls.Add(progress);foreach(Control c in p.Controls)if(c is UiButton){c.Enabled=false;}}
+ const string DefaultErrorHint="Откройте журнал. Если нужна помощь, сохраните отчёт и передайте ZIP разработчику.";
+ static string ErrorReason(string output){string reason=(output??"").Trim();const string marker="ОШИБКА:";int at=reason.LastIndexOf(marker,StringComparison.OrdinalIgnoreCase);return at<0?reason:reason.Substring(at+marker.Length).Trim();}
+ static string NextStep(int code,string reason){
+  if(code==1223)return "Чтобы продолжить, повторите операцию и подтвердите запрос Windows.";
+  if(reason.StartsWith("[CLASSIC_FONT]",StringComparison.Ordinal))return "Если нужен классический шрифт, оставьте установку как есть. Этот каталог предназначен для штатных игровых файлов.";
+  if(code==3)return "Закройте игру. В меню «Ещё» выберите «Вернуть оригинал», затем повторите проверку.";
+  if(reason.IndexOf("профилю совместимости",StringComparison.OrdinalIgnoreCase)>=0||reason.IndexOf("профиль совместимости",StringComparison.OrdinalIgnoreCase)>=0)return "Сохраните отчёт и передайте ZIP разработчику, чтобы проверить совместимость вашей версии игры.";
+  return DefaultErrorHint;
+ }
+ void BuildResultPages(){var p=Page("error","Операция не завершена",400);
+  LabelAt(p,"Причина",24,69,512,25,10.5f,FontStyle.Bold,Theme.Ink);
+  dialogStatus=new TextBox{Bounds=new Rectangle(24,98,512,122),Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,WordWrap=true,BorderStyle=BorderStyle.FixedSingle,BackColor=Theme.Surface,ForeColor=Theme.Ink,Font=Font,AccessibleName="Причина ошибки полностью",ShortcutsEnabled=true};p.Controls.Add(dialogStatus);
+  LabelAt(p,"Что дальше",24,239,512,25,10.5f,FontStyle.Bold,Theme.Ink);errorHint=LabelAt(p,DefaultErrorHint,24,269,512,56,10.5f,FontStyle.Regular,muted);var log=ButtonAt(p,"Журнал",24,336,132,40,false,0xf444);log.Click+=(a,e)=>ShowPage("log");errorReport=ButtonAt(p,"Сохранить отчёт",168,336,212,40,false);errorReport.Click+=(a,e)=>SaveSupportReport();var ok=ButtonAt(p,"Закрыть",392,336,144,40,true);ok.Click+=(a,e)=>ShowPage("install");p=Page("success","Готово",300,520);successText=LabelAt(p,"",24,81,472,120,11,FontStyle.Regular,muted);var done=ButtonAt(p,"На главный экран",24,237,472,40,true);done.Click+=(a,e)=>ShowPage("install");p=Page("progress","Выполняется операция",270,520);operationTitle=LabelAt(p,"",24,81,472,30,13,FontStyle.Bold,Theme.Ink);LabelAt(p,"Не закрывайте лаунчер. Исходные файлы сохраняются.\nИгра автоматически не запускается.",24,126,472,60,11,FontStyle.Regular,muted);progress=new ProgressBar{Bounds=new Rectangle(24,216,472,4),Style=ProgressBarStyle.Marquee,MarqueeAnimationSpeed=30,Visible=false};p.Controls.Add(progress);foreach(Control c in p.Controls)if(c is UiButton){c.Enabled=false;}}
  bool Confirm(string title,string message){if(testing)return false;Panel previous=pages.ContainsKey(currentPage)?pages[currentPage]:null;if(previous!=null)previous.Visible=false;try{using(var dialog=new Form{Text=title,ClientSize=new Size(520,270),FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.CenterParent,BackColor=Theme.Surface,ForeColor=Theme.Ink,Font=Font,KeyPreview=true,AutoScaleMode=AutoScaleMode.Dpi}){LabelAt(dialog,title,24,24,472,34,17,FontStyle.Bold,Theme.Ink);LabelAt(dialog,message,24,85,472,95,11,FontStyle.Regular,muted);var no=ButtonAt(dialog,"Отмена",24,207,220,40,false);no.DialogResult=DialogResult.Cancel;var yes=ButtonAt(dialog,"Продолжить",260,207,236,40,true);yes.DialogResult=DialogResult.OK;dialog.CancelButton=no;dialog.AcceptButton=no;dialog.Shown+=(a,e)=>no.Focus();dialog.KeyDown+=(a,e)=>{if(e.KeyCode==Keys.Escape){dialog.DialogResult=DialogResult.Cancel;dialog.Close();}};return dialog.ShowDialog(this)==DialogResult.OK;}}finally{if(previous!=null)previous.Visible=true;}}
 
  bool IsContact(string s){return s==TelegramUrl||s==SteamUrl||s==MailUrl||s==GuideUrl||s==TextUpdate.Repository||s==TextUpdate.Repository+"/releases";}
  void OpenContact(string s){if(testing||!IsContact(s))return;try{Process.Start(new ProcessStartInfo(s){UseShellExecute=true});}catch(Exception ex){MessageBox.Show(this,"Адрес: "+s+"\n\n"+ex.Message,"Открыть ссылку");}}
  Label LabelAt(Control parent,string text,int x,int y,int w,int h,float size,FontStyle style,Color color){var l=new Label{Text=text,Bounds=new Rectangle(x,y,w,h),Font=new Font("Segoe UI",size,style),ForeColor=color,BackColor=Color.Transparent,UseMnemonic=false};parent.Controls.Add(l);return l;}
  Button ButtonAt(Control parent,string text,int x,int y,int w,int h,bool primary,int glyph=0){var b=new UiButton{Primary=primary,Glyph=glyph,Text=text,Bounds=new Rectangle(x,y,w,h),Font=new Font("Segoe UI",10.5f,FontStyle.Regular),AccessibleName=text};parent.Controls.Add(b);return b;}
- void RefreshVersions(){if(packageVersion!=null)packageVersion.Text=detectedProfile==null?"Игра: версия ещё не проверена":"F1 25 "+detectedProfile.GameVersion+" · текст "+detectedProfile.TextVersion;}
+ void RefreshVersions(){if(packageVersion!=null)packageVersion.Text=detectedProfile==null?"Игра: версия ещё не проверена":detectedProfile.DisplayGame+" · текст "+detectedProfile.TextVersion;}
 
  bool PendingUpdate {get{return (testing&&previewPending)||File.Exists(Path.Combine(home,"update-pending.json"));}}
  void RefreshControls(){if(prepare==null||install==null||restore==null)return;bool pending=PendingUpdate;bool mainAvailable=!busy&&!overlayOpen;header.Enabled=mainAvailable;footer.Enabled=mainAvailable;if(journal!=null)journal.Enabled=mainAvailable;prepare.Enabled=!busy;prepare.Text=pending?"Восстановить пакет":installed?"Перевод установлен":prepared?"Установить перевод":path.Text.Trim().Length==0?"Выбрать папку игры":"Проверить игру";install.Enabled=!busy&&!pending&&prepared&&ready.Checked;restore.Enabled=!busy&&!pending;browse.Enabled=!busy;path.Enabled=!busy;ready.Enabled=!busy;help.Enabled=mainAvailable;details.Enabled=!busy;if(saveReport!=null)saveReport.Enabled=!busy&&!reportBusy;if(errorReport!=null)errorReport.Enabled=!busy&&!reportBusy;checkUpdate.Enabled=!busy&&!pending&&CanUpdateText;bool fullArchive=SelectedTranslation==TranslationVariants.OriginalNames||(detectedProfile!=null&&!detectedProfile.Stable);checkUpdate.Visible=!fullArchive;downloadRelease.Visible=fullArchive;downloadRelease.Enabled=!busy;applyUpdate.Enabled=!busy&&!pending&&CanUpdateText&&candidate!=null&&candidate.Available;recoverUpdate.Enabled=!busy&&pending;installUpdate.Enabled=!busy&&!pending&&CanUpdateText;translation.Enabled=!busy&&!pending;voice.Enabled=!busy;settingsVoice.Enabled=!busy;if(voiceSteam!=null)voiceSteam.Enabled=!busy;if(voiceRefresh!=null)voiceRefresh.Enabled=!busy;if(speechButton!=null)speechButton.Enabled=!busy;progress.Visible=busy;closeButton.Enabled=!busy;minimize.Enabled=!busy;settingsButton.Enabled=!busy;voiceButton.Enabled=!busy;moreButton.Enabled=!busy;folderButton.Enabled=!busy;AcceptButton=currentPage=="confirm"?installCancel:currentPage=="restore"?restoreCancel:currentPage=="install"?prepare:null;}
- void SetStatus(string title,string text,Color color){if(statusTitle==null)return;statusTitle.Text=title;statusText.Text=text.Length>120?text.Substring(0,117)+"…":text;phase.BackColor=color;contactTips.SetToolTip(statusText,text);if(dialogStatus!=null)dialogStatus.Text=text;if(operationTitle!=null)operationTitle.Text=title;if(successText!=null)successText.Text=title+"\n\n"+text;if(busy&&pages.ContainsKey("progress"))ShowPage("progress");}
+ void SetStatus(string title,string text,Color color,string hint=null){if(statusTitle==null)return;statusTitle.Text=title;statusText.Text=text.Length>120?text.Substring(0,117)+"…":text;phase.BackColor=color;contactTips.SetToolTip(statusText,text);if(dialogStatus!=null){dialogStatus.Text=text;dialogStatus.Select(0,0);}if(errorHint!=null)errorHint.Text=hint??DefaultErrorHint;if(operationTitle!=null)operationTitle.Text=title;if(successText!=null)successText.Text=title+"\n\n"+text;if(busy&&pages.ContainsKey("progress"))ShowPage("progress");}
 
  void ShowLog(){ShowPage("log");}
  void StartJob(string title,Func<string> job,Action done){if(busy||testing)return;string jobPage=currentPage;string operation=SupportDiagnostics.Begin("launcher",title,path.Text.Trim());busy=true;SetStatus(title,"Дождитесь завершения операции.",accent);RefreshControls();ThreadPool.QueueUserWorkItem(delegate{string result;bool ok=true;try{result=job();}catch(Exception ex){ok=false;result=StartupDiagnostics.Message(ex);SupportDiagnostics.End(operation,-1,result,ex);}if(ok)SupportDiagnostics.End(operation,0,result,null);if(!IsDisposed)BeginInvoke((Action)delegate{busy=false;lastLog=result;logBox.Text=result;SetStatus(ok?"Готово":"Операция не завершена",result,ok?green:Color.FromArgb(171,63,28));RefreshVersions();if(jobPage=="updates")updateMessage.Text=result;if(ok&&done!=null)done();RefreshControls();ShowPage(ok?jobPage:"error");});});}
  void CheckUpdates(){if(!CanUpdateText)return;string game=path.Text.Trim();candidate=null;RefreshControls();StartJob("Проверяем GitHub…",delegate{candidate=Updates.Check(home,Updates.Download,game);return candidate.Available?"Доступен перевод "+candidate.Version+". "+candidate.Notes:"У вас актуальный перевод "+candidate.Version+".";},delegate{if(!CanUpdateText){candidate=null;RefreshTranslation();return;}updateMessage.Text=lastLog;installUpdate.Checked=File.Exists(Path.Combine(path.Text.Trim(),"localisation","2025_russian","language_jap.lng"));});}
  static string EngineInstall(string h,string game){var result=TextEngineBridge.Execute(h,"install",game,TranslationVariants.Russian);if(result.Code!=0)throw new IOException(result.Output);return result.Output;}
  void ApplyUpdate(){if(!CanUpdateText||candidate==null||!candidate.Available||busy)return;bool apply=installUpdate.Checked;string game=path.Text.Trim();if(game.IndexOf('"')>=0||game.Length==0){SetStatus("Проверьте папку","Укажите полный путь к F1 25.",accent);return;}if(!Confirm("Обновить перевод?","Скачать перевод "+candidate.Version+" из GitHub?\n"+(apply?"Пакет будет также установлен в выбранную папку игры. Закройте игру.":"Обновится пакет в лаунчере. Игра останется без изменений.")))return;
-  StartJob("Обновляем перевод…",delegate{return Updates.Apply(home,candidate,Updates.Download,game,apply,EngineInstall);},delegate{InvalidatePreparation();updateMessage.Text="Перевод обновлён до "+Updates.LocalVersion(home)+". Перед установкой снова проверьте совместимость.";});
+  StartJob("Обновляем перевод…",delegate{return Updates.Apply(home,candidate,Updates.Download,game,apply,EngineInstall);},delegate{careGame="";InvalidatePreparation();updateMessage.Text="Перевод обновлён до "+Updates.LocalVersion(home)+". Перед установкой снова проверьте совместимость.";});
  }
  void RecoverUpdate(){if(busy)return;if(!Confirm("Восстановить обновление?","Будет возвращён предыдущий пакет перевода.\nЕсли обновлялась игра, вернётся и прежний текст. Закройте игру."))return;StartJob("Восстанавливаем пакет…",delegate{return Updates.Recover(home,EngineInstall);},delegate{InvalidatePreparation();updateMessage.Text="Предыдущий пакет восстановлен.";});}
 
  protected override void OnPaintBackground(PaintEventArgs e){e.Graphics.Clear(Theme.Background);if(backdrop!=null){e.Graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;e.Graphics.DrawImage(backdrop,ClientRectangle);}using(var pen=new Pen(Theme.Line))e.Graphics.DrawRectangle(pen,0,0,Width-1,Height-1);}
  protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(ClientSize.Width>32&&ClientSize.Height>32){var previous=Region;using(var clip=Shape.Round(ClientRectangle,20))Region=new Region(clip);if(previous!=null)previous.Dispose();}}
- protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Escape){e.Handled=true;e.SuppressKeyPress=true;if(!busy){if(moreMenu.Visible)moreMenu.Close();else if(currentPage!="install")ShowPage("install");}return;}base.OnKeyDown(e);}
+ protected override void OnKeyDown(KeyEventArgs e){if(currentPage=="log"&&e.Control&&e.KeyCode==Keys.F){e.Handled=true;e.SuppressKeyPress=true;logFind.Focus();logFind.SelectAll();return;}if(currentPage=="log"&&e.KeyCode==Keys.F3){e.Handled=true;e.SuppressKeyPress=true;FindInJournal();return;}if(e.KeyCode==Keys.Escape){e.Handled=true;e.SuppressKeyPress=true;if(!busy){if(moreMenu.Visible)moreMenu.Close();else if(currentPage!="install")ShowPage("install");}return;}base.OnKeyDown(e);}
 
  protected override void OnFormClosing(FormClosingEventArgs e){if(busy){e.Cancel=true;return;}base.OnFormClosing(e);}
  protected override void Dispose(bool disposing){if(disposing){contactTips.Dispose();if(moreMenu!=null)moreMenu.Dispose();if(headerMark!=null)headerMark.Dispose();if(backdrop!=null)backdrop.Dispose();}base.Dispose(disposing);}
   void ApplyResult(string action,int code,string output,string expectedGame=null,string expectedVariant=null){
-  busy=false;
+  busy=false;if(action!="prepare")careGame="";
   try{if((expectedGame!=null&&!String.Equals(GameTextProfiles.CanonicalPath(expectedGame),GameTextProfiles.CanonicalPath(path.Text),StringComparison.OrdinalIgnoreCase))||(expectedVariant!=null&&expectedVariant!=SelectedTranslation)){InvalidatePreparation();RefreshTranslation();RefreshControls();SetStatus("Выбор изменён","Повторите проверку выбранной папки и варианта.",accent);return;}}
   catch(Exception ex){RecordUiFailure("text.result.validate",ex);code=1;output+="\r\nОШИБКА: "+StartupDiagnostics.Message(ex);}
+  const string classicPair="LOCAL_STATE classic_font exe_sha256=46009bd31f49d93a92d73cbd0b66131d2b37964a92da7293168d3c3a872d9389 dat_sha256=070df27be57f5bd00c3b80d2c30773047a9c781d6ede7fc75556c2df8cf8cdc2";
+  if(action=="prepare"&&code==0&&Regex.IsMatch(output??"", @"(?:^|\n)"+classicPair+@"\r?\nFONT_CHECK_OK [^\r\n]+(?:\r?\n)?\z")&&output.IndexOf("ОШИБКА:",StringComparison.OrdinalIgnoreCase)<0){
+   installed=false;InvalidatePreparation();RefreshTranslation();
+   lastLog=output.TrimEnd()+"\r\nКод завершения: 0";logBox.Text=lastLog;
+   SetStatus("Шрифт проверен","Классический v0.28 · без изменений",green);
+   RefreshVersions();RefreshControls();if(!testing)ShowPage("install");return;
+  }
   if(code==0&&(action=="prepare"||action=="install")){
    try{detectedProfile=GameTextProfiles.Parse(output,path.Text,SelectedTranslation);}
    catch(Exception ex){RecordUiFailure("text.result.validate",ex);code=1;output+="\r\nОШИБКА: "+StartupDiagnostics.Message(ex);}
   }
+  const string eaMismatch="Файл не соответствует профилю совместимости; исходный файл сохранён: EAAntiCheat.GameServiceLauncher.exe";
+  if(action=="prepare"&&code==1&&String.Equals(ErrorReason(output),eaMismatch,StringComparison.OrdinalIgnoreCase)){
+   output=output.TrimEnd()+"\r\nОШИБКА: Версия компонента EA не совпадает с профилем игры. Файл: EAAntiCheat.GameServiceLauncher.exe. Проверка остановлена до установки перевода. Это сообщение не означает, что повреждены текст или шрифты. Сохраните ZIP-отчёт в журнале для проверки совместимости.";
+  }
   lastLog=output+"\r\nКод завершения: "+code;
-  if(code==1223){logBox.Text=lastLog;RefreshTranslation();SetStatus("Запрос Windows отменён","Операция не начата. Прежнее состояние файлов сохранено.",muted);RefreshVersions();RefreshControls();if(!testing)ShowPage("error");return;}
+  if(code==1223){logBox.Text=lastLog;RefreshTranslation();SetStatus("Запрос Windows отменён","Операция не начата. Прежнее состояние файлов сохранено.",muted,NextStep(code,""));RefreshVersions();RefreshControls();if(!testing)ShowPage("error");return;}
   if(code==0){
-   if(action=="prepare"){candidate=null;prepared=true;RefreshTranslation();SetStatus("Файлы совместимы","F1 25 "+detectedProfile.GameVersion+" · перевод "+detectedProfile.TextVersion+". "+(ready.Checked?"Можно устанавливать.":"Подтвердите подготовку галочкой."),green);}
-   else if(action=="install"){installed=true;prepared=true;RefreshTranslation();SetStatus("Перевод установлен","F1 25 "+detectedProfile.GameVersion+" · перевод "+detectedProfile.TextVersion+". Запускайте игру через свой клиент.",green);}
+   if(action=="prepare"){candidate=null;prepared=true;RefreshTranslation();SetStatus("Файлы совместимы",detectedProfile.DisplayGame+" · перевод "+detectedProfile.TextVersion+". "+(ready.Checked?"Можно устанавливать.":"Подтвердите подготовку галочкой."),green);}
+   else if(action=="install"){installed=true;prepared=true;RefreshTranslation();SetStatus("Перевод установлен",detectedProfile.DisplayGame+" · перевод "+detectedProfile.TextVersion+". Запускайте игру через свой клиент.",green);}
    else{installed=false;InvalidatePreparation();RefreshTranslation();SetStatus("Оригинал восстановлен","Перевод удалён. Язык можно сменить в клиенте игры.",green);}
-  }else{installed=false;InvalidatePreparation();RefreshTranslation();string reason=output.Trim();int at=reason.LastIndexOf("ОШИБКА:");if(at>=0)reason=reason.Substring(at+7).Trim();if(reason.Length>150)reason=reason.Substring(0,147)+"…";SetStatus(code==1223?"Запрос Windows отменён":code==3?"Нужно восстановление":"Операция не завершена",reason.Length==0?"Подробности — в журнале операции.":reason,Color.FromArgb(172,73,12));}
+  }else{installed=false;InvalidatePreparation();RefreshTranslation();string reason=ErrorReason(output);SetStatus(code==3?"Нужно восстановление":"Операция не завершена",reason.Length==0?"Подробности — в журнале операции.":reason,Color.FromArgb(172,73,12),NextStep(code,reason));}
   RefreshVersions();RefreshControls();if(!testing)ShowPage(code!=0?"error":action=="prepare"?"confirm":"success");
  }
 
@@ -405,9 +549,31 @@ sealed partial class Launcher : Form {
   busy=true;RefreshControls();SetStatus(action=="prepare"?"Проверяем файлы…":action=="install"?"Устанавливаем перевод…":"Восстанавливаем оригинал…","Дождитесь завершения. Идёт проверка файлов.",accent);
   ThreadPool.QueueUserWorkItem(delegate{
    int code=-1;string output;
+   string catalogNote="";
+   if(action=="prepare"){
+    string op=SupportDiagnostics.Begin("catalog","local.check",game);
+    try{catalogNote=CatalogFeed.Refresh(home)+"\r\nКаталог рядом с EXE: "+CatalogFeed.Import(home,LaunchContext.Directory(home));SupportDiagnostics.End(op,0,catalogNote,null);}
+    catch(Exception ex){SupportDiagnostics.End(op,-1,"Чтение локального каталога.",ex);catalogNote="Локальный каталог недоступен. Для известных сборок остаётся встроенная проверка. "+StartupDiagnostics.Message(ex);}
+   }
    try{var result=TextEngineBridge.Execute(home,action,game,variant);output=result.Output;code=result.Code;}
    catch(Exception ex){output=StartupDiagnostics.Message(ex);}
-   if(!IsDisposed)BeginInvoke((Action)delegate{ApplyResult(action,code,output,game,variant);});
+   if(code==0&&action=="install"){
+    string backupOp=SupportDiagnostics.Begin("care","backup",game);
+    try{string info=SaveCareCopy(home,game);SupportDiagnostics.End(backupOp,0,info,null);output+="\r\n"+info;}
+    catch(Exception ex){SupportDiagnostics.End(backupOp,-1,"Перевод установлен, но дополнительная копия не создана.",ex);output+="\r\nКопия не создана: "+ex.Message;}
+   }
+   string scan=null;
+   if(action=="prepare"){
+    string scanOp=code==0?SupportDiagnostics.Begin("care","compare",game):null;
+    try{
+     scan=SupportDiagnostics.CompareGame(home,game,SupportDiagnostics.CareDirectory());
+     if(code==0)scan+="\r\n"+SaveCareCopy(home,game);
+     if(scanOp!=null)SupportDiagnostics.End(scanOp,0,scan,null);
+    }catch(Exception ex){scan=(scan??"")+"\r\nСравнение или копирование не завершено: "+ex.Message;if(scanOp!=null)SupportDiagnostics.End(scanOp,-1,scan,ex);}
+   }
+   if(code!=0&&scan!=null)output="Сравнение файлов:\r\n"+scan+"\r\n"+output;
+   if(catalogNote.Length!=0)output=catalogNote+"\r\n"+output;
+   if(!IsDisposed)BeginInvoke((Action)delegate{if(scan!=null){careGame=game;careSummary.Text=SupportDiagnostics.Redact(scan);}ApplyResult(action,code,output,game,variant);});
   });
  }
 
@@ -417,6 +583,25 @@ sealed partial class Launcher : Form {
  void SelfTest(){
   Check(testing&&!prepared&&detectedProfile==null&&!installed&&!ready.Checked,"startup folder never grants installation readiness");
   Check(saveReport!=null&&errorReport!=null&&saveReport.Text=="Сохранить отчёт"&&errorReport.Text=="Сохранить отчёт","report export available in log and error");
+  ShowPage("care");Check(currentPage=="care"&&careRepair.Text=="Исправить проблемы"&&!autoProfiles.Checked,"care page local by default");ShowPage("install");
+  Check(ContainsText(pages["about"],SupportDiagnostics.BuildLabel())&&ContainsText(pages["log"],SupportDiagnostics.BuildLabel()),"same build label in About and Journal");
+  RenderJournal(false);
+  Check(JournalForCopy()==SupportDiagnostics.BuildLabel()+"\r\n"+SupportDiagnostics.Redact(lastLog)&&logBox.WordWrap,"support copy includes identity and redacted log; long lines wrap");
+  string initialLog=lastLog;lastLog="First first operator@example.invalid";reportNote.Text="Comment for ZIP";RenderJournal(false);
+  Check(!logBox.Text.Contains("example.invalid")&&!JournalForCopy().Contains(reportNote.Text),"display redacted and comment separate");
+  logFind.Text="FIRST";FindInJournal();FindInJournal();Check(logBox.SelectionStart==6&&logBox.SelectionLength==5,"case-insensitive find next");
+  FindInJournal();Check(logBox.SelectionStart==0&&logBox.SelectionLength==5,"find wraps");
+  RenderJournal(true);Check(historyTab.Primary&&!currentTab.Primary&&lastLog.Contains("First")&&reportNote.Text=="Comment for ZIP"&&JournalForCopy().Contains(logBox.Text),"history preserves latest result and pending note");
+  lastLog=initialLog;logFind.Clear();reportNote.Clear();RenderJournal(false);
+  string aliasLine="CATALOG_PROFILE platform=ea template=1.27 source=signed\nPROFILE game=1.27 records=56134 text=0.15.6 channel=stable";
+  ApplyResult("prepare",0,aliasLine);Check(detectedProfile!=null&&detectedProfile.CatalogPlatform=="ea"&&!CanUpdateText&&statusText.Text.Contains("профиль 1.27"),"catalog alias is distinct from measured game version and stable text updates");
+  ApplyResult("prepare",0,aliasLine.Replace("template=1.27","template=1.26"));Check(!prepared&&detectedProfile==null,"broken catalog protocol denied");
+  string classic="LOCAL_STATE classic_font exe_sha256=46009bd31f49d93a92d73cbd0b66131d2b37964a92da7293168d3c3a872d9389 dat_sha256=070df27be57f5bd00c3b80d2c30773047a9c781d6ede7fc75556c2df8cf8cdc2\r\nFONT_CHECK_OK Шрифт обнаружен.\r\n";
+  ApplyResult("prepare",0,"Каталог актуален.\r\n"+classic);
+  Check(statusTitle.Text=="Шрифт проверен"&&!prepared&&!install.Enabled&&detectedProfile==null,"classic diagnostic only");
+  Check(lastLog.Contains("Код завершения: 0")&&!lastLog.Contains("ОШИБКА"),"classic journal success");
+  ApplyResult("prepare",0,classic.Replace("070df27","170df27"));Check(!prepared&&statusTitle.Text!="Шрифт проверен","unknown pair rejected");
+  ApplyResult("prepare",1,"ОШИБКА: [CLASSIC_FONT] сбой");Check(!prepared&&statusTitle.Text!="Шрифт проверен","real failures remain visible");
   bool beforeReport=busy;SaveSupportReport();Check(busy==beforeReport&&!reportBusy,"preview never opens report dialog or exports");
   busy=true;RefreshControls();Check(!saveReport.Enabled&&!errorReport.Enabled,"report export disabled during operation");busy=false;RefreshControls();
   Check(!TextEngineBridge.Mutation("prepare")&&TextEngineBridge.Mutation("install")&&TextEngineBridge.Mutation("restore"),"text mutation privilege routing");
@@ -428,6 +613,20 @@ sealed partial class Launcher : Form {
   ApplyResult("install",0,CurrentProfileLine);ApplyResult("restore",1223,"ОШИБКА: Запрос Windows отменён.");Check(installed&&prepared&&statusTitle.Text=="Запрос Windows отменён","cancel preserves known previous installation state");InvalidatePreparation();
   ApplyResult("prepare",3,"ОШИБКА: [RECOVERY_REQUIRED] Выполните восстановление.");Check(!prepared&&statusTitle.Text=="Нужно восстановление"&&restore.Enabled,"pending recovery offers explicit restore");
 
+  Check(errorHint.Text.Contains("Вернуть оригинал"),"recovery shows exact navigation");
+  string eaRaw="ОШИБКА: Файл не соответствует профилю совместимости; исходный файл сохранён: EAAntiCheat.GameServiceLauncher.exe";
+  ApplyResult("prepare",1,eaRaw);
+  Check(!prepared&&dialogStatus.Text.Contains("Версия компонента EA")&&lastLog.Contains(eaRaw)&&lastLog.Contains("ZIP"),"EA mismatch explained without losing evidence");
+  ApplyResult("prepare",1,eaRaw.Replace("EAAntiCheat.GameServiceLauncher.exe","other.dat"));
+  Check(!dialogStatus.Text.Contains("Версия компонента EA")&&dialogStatus.Text.Contains("other.dat"),"other mismatches unchanged");
+  string fullCause="Файл не соответствует профилю совместимости: "+new string('x',210)+" конечное имя";
+  ApplyResult("prepare",1,"Начало проверки\r\nОШИБКА: "+fullCause);
+  Check(dialogStatus.Text==fullCause&&dialogStatus.ReadOnly&&dialogStatus.Multiline&&dialogStatus.ScrollBars==ScrollBars.Vertical&&dialogStatus.WordWrap,"error dialog preserves and scrolls complete cause");
+  Check(statusText.Text.Length<=120&&contactTips.GetToolTip(statusText)==fullCause&&lastLog.Contains("Начало проверки")&&lastLog.Contains(fullCause),"compact footer and complete original journal");
+  Check(errorHint.Text.Contains("совместимость")&&errorHint.Text.Contains("ZIP"),"compatibility offers local report");
+  ApplyResult("install",1223,"ОШИБКА: Запрос отменён.");Check(errorHint.Text.Contains("подтвердите запрос Windows")&&!dialogStatus.Text.Contains("конечное имя"),"cancellation replaces former cause and action");
+  ApplyResult("prepare",1,"Неожиданная ошибка чтения.");Check(dialogStatus.Text=="Неожиданная ошибка чтения."&&errorHint.Text==DefaultErrorHint,"unknown failure clears earlier advice");
+  ApplyResult("prepare",1,"ОШИБКА: ");Check(dialogStatus.Text=="Подробности — в журнале операции."&&errorHint.Text==DefaultErrorHint,"empty reason has fallback");
   Check(statusTitle.Right+16<=folderButton.Left,"footer title and folder have separate columns");
   Check(statusText.Right+16<=folderButton.Left&&!statusText.Bounds.IntersectsWith(folderButton.Bounds),"footer status cannot paint over folder");
   Check(folderButton.Right+16<=prepare.Left,"folder and main action have separate columns");
@@ -527,8 +726,20 @@ sealed partial class Launcher : Form {
   catch(Exception ex){RecordFatal(ex);MessageBox.Show(StartupDiagnostics.Message(ex)+"\n\nДля диагностики после повторного запуска откройте «Журнал» → «Сохранить отчёт».","F1 25 на русском");return 1;}
  }
  static int RunApplication(string[] args){SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+  if(args.Length==2&&args[0]=="--catalog-self-test"){
+   try{
+    string here=AppDomain.CurrentDomain.BaseDirectory;var m=Updates.Read(Path.Combine(here,"manifest.json"));int checkedPairs=0;
+    foreach(object item in (System.Collections.IEnumerable)m["native_profiles"]){
+     var p=item as Dictionary<string,object>;if(p==null||!p.ContainsKey("game_version")||Convert.ToString(p["game_version"])!="1.27")continue;
+     string exe=Convert.ToString(p["exe_sha256"]),stock=Convert.ToString(p["dat_original"]),installed=Convert.ToString(p["dat_installed"]);
+     foreach(string dat in new string[]{stock,installed}){var row=CatalogFeed.Match(here,exe,dat);if(row.Length!=5||row[0]!=Convert.ToString(p["platform"])||row[1]!=exe||row[2]!=exe||row[3]!=stock||row[4]!=installed)throw new InvalidDataException("Seed identity mismatch");checkedPairs++;}
+    }
+    if(checkedPairs!=4)throw new InvalidDataException("Expected exactly four known pairs");
+    File.WriteAllText(args[1],"CATALOG_PACKAGE_PASS exact_pairs=4 game_writes=0 network_calls=0",Encoding.UTF8);return 0;
+   }catch(Exception ex){File.WriteAllText(args[1],StartupDiagnostics.Message(ex),Encoding.UTF8);return 1;}
+  }
   if(args.Length==2&&args[0]=="--launch-context-self-test"){
-   try{string directory=LaunchContext.Directory(AppDomain.CurrentDomain.BaseDirectory);File.WriteAllText(args[1],new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{status="PASS",singleExe=Environment.GetEnvironmentVariable("F1RU_SINGLE_EXE")=="1",launcherDirectory=directory,packageDirectory=AppDomain.CurrentDomain.BaseDirectory,gameWrites=0,registryWrites=0,gameLaunched=false}),Encoding.UTF8);return 0;}
+   try{string directory=LaunchContext.Directory(AppDomain.CurrentDomain.BaseDirectory);File.WriteAllText(args[1],new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{status="PASS",singleExe=Environment.GetEnvironmentVariable("F1RU_SINGLE_EXE")=="1",buildLabel=SupportDiagnostics.BuildLabel(),launcherDirectory=directory,packageDirectory=AppDomain.CurrentDomain.BaseDirectory,gameWrites=0,registryWrites=0,gameLaunched=false}),Encoding.UTF8);return 0;}
    catch(Exception ex){File.WriteAllText(args[1],"LAUNCH_CONTEXT_FAIL "+ex.Message,Encoding.UTF8);return 1;}
   }
   if(args.Length==2&&args[0]=="--engineer-voice-self-test")return EngineerVoiceWindow.SelfTest(AppDomain.CurrentDomain.BaseDirectory,args[1]);
@@ -548,3 +759,184 @@ sealed partial class Launcher : Form {
   }
  }
 }
+
+
+// Font changes are a reversible transition between two published localization
+// layouts, not a new game profile. Unknown files and unsupported builds fail closed.
+internal static class FontChoice {
+ const string Modern="bc4554d1e5c13b594a34409fb79bc677f2257ae74fdbf3de2ef52819ef72732b",Classic="49f786c9f63d75d91d51fc1e5fe108b94456e3b3c1b5e3d0e0ca8a81363baf4c";
+ const string ModernDat="9c93b8251d0c6f576c2e346247edb47a789da2837f7e2da4fedb2d434986cdec",ClassicDat="070df27be57f5bd00c3b80d2c30773047a9c781d6ede7fc75556c2df8cf8cdc2";
+ const string Original="a9ba34ba392fe5e3c78949619666267d76746d522691426bedde1e5666afa7ec";
+ const string Ui=@"2025_asset_groups\ui_package\",Target=Ui+"fonts_russian_r_p.erp";
+ internal static string ClassicDatFor(string modernDat){return modernDat==ModernDat?ClassicDat:"";}
+ static void Need(bool ok,string msg){if(!ok)throw new InvalidDataException(msg);}
+ static string Hex(byte[] b){return BitConverter.ToString(b).Replace("-","").ToLowerInvariant();}
+ static string Hash(Stream s){using(var h=System.Security.Cryptography.SHA256.Create())return Hex(h.ComputeHash(s));}
+ static string Hash(string path){using(var f=File.OpenRead(path))return Hash(f);}
+ static string Hash(byte[] bytes){using(var s=new MemoryStream(bytes,false))return Hash(s);}
+ static string PathAt(string root,string relative){
+  Need(!String.IsNullOrWhiteSpace(root)&&Path.IsPathRooted(root),"Выберите папку игры.");
+  string full=Path.GetFullPath(Path.Combine(root,relative));
+  Need(!full.StartsWith(@"\\",StringComparison.Ordinal)&&full.IndexOf(':',2)<0,"Нужна локальная папка.");
+  for(string p=full;!String.IsNullOrEmpty(p);p=Path.GetDirectoryName(p)){
+   try{Need((File.GetAttributes(p)&FileAttributes.ReparsePoint)==0,"Путь содержит ссылку: "+p);}
+   catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+  }
+  return full;
+ }
+ static byte[] Asset(string name){
+  using(var s=typeof(FontChoice).Assembly.GetManifestResourceStream("F1RU.FontChoice.zip")){
+   Need(s!=null&&s.Length<4000000&&Hash(s)=="dd42c41014d9f8cb9327cb5be7c2b4c54729941c0e9c78d05ccbcf562a7c9714","Повреждён комплект шрифтов.");s.Position=0;
+   using(var zip=new System.IO.Compression.ZipArchive(s,System.IO.Compression.ZipArchiveMode.Read)){
+    var e=zip.GetEntry(name);Need(e!=null&&e.Length<4000000,"Нет ресурса шрифта.");
+    using(var src=e.Open())using(var dst=new MemoryStream()){src.CopyTo(dst);return dst.ToArray();}
+   }
+  }
+ }
+ internal static byte[] ClassicBytes(){var bytes=Asset("classic.erp");Need(Hash(bytes)==Classic,"Повреждён классический шрифт.");return bytes;}
+ static byte[] FontBytes(string home,bool classic){
+  if(classic)return ClassicBytes();
+  string p=PathAt(home,@"payload\fonts_russian_r_p.erp");Need(new FileInfo(p).Length==3848436,"Неверный размер шрифта.");
+  byte[] b=File.ReadAllBytes(p);Need(Hash(b)==Modern,"Повреждён современный шрифт.");return b;
+ }
+ // Reconstruct the three sample lines from glyphs and their original atlas metrics.
+ static Bitmap Preview(bool classic){
+  var image=new Bitmap(600,186);
+  using(var g=Graphics.FromImage(image))using(var r=new BinaryReader(new MemoryStream(Asset(classic?"classic.preview":"modern.preview")))){
+   g.Clear(Color.FromArgb(21,24,28));g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+   for(int line=0;line<3;line++){
+    int width=r.ReadInt32(),count=r.ReadInt32();float scale=Math.Min(0.70f,560f/width);
+    for(int j=0;j<count;j++){
+     int x=r.ReadInt32(),y=r.ReadInt32(),w=r.ReadInt32(),h=r.ReadInt32();
+     using(var tile=new Bitmap(w,h)){
+      for(int py=0;py<h;py++)for(int px=0;px<w;px++)tile.SetPixel(px,py,Color.FromArgb(Math.Max(0,Math.Min(255,(r.ReadByte()-111)*8)),245,245,249));
+      g.DrawImage(tile,16+x*scale,3+line*60+y*scale,w*scale,h*scale);
+     }
+    }
+   }
+  }
+  return image;
+ }
+ static void Closed(){
+  foreach(string name in new[]{"F1_25","F1_25_dx12"})foreach(var p in Process.GetProcessesByName(name))using(p)throw new IOException("Закройте F1 25 перед сменой шрифта.");
+ }
+ static void Verify(string path,string expected){Need(Hash(path)==expected,"Контрольная сумма не совпала: "+Path.GetFileName(path));}
+ static void Guard(string game,List<FileStream> held){
+  var entries=new Dictionary<string,string>{
+   {"F1_25.exe","46009bd31f49d93a92d73cbd0b66131d2b37964a92da7293168d3c3a872d9389"},
+   {"EAAntiCheat.cfg","a470ffdb8b308a896eea300fa0224940ee3d3df1bd7c277a94402ad91d6530f5"},
+   {"EAAntiCheat.GameServiceLauncher.exe","b8c1df3cd45f362df88c5a5aa3aeca23e06be1a48c09b292bede7aedf2d87a0d fd6fe2849ac3ded893af219407657e3bd8995fbebc38b5a63cb58976e2791a25 0596c7790193648594f748900d08b16d209aa02d738a501a684e54192984ecb2"},
+   {Ui+"fonts_russian.erp","31ef1c1a5067bcd88cc54febcbfe48999e151b8e82dcc63903559f1576922a44"},
+   {Ui+"fonts_japanese.erp","a60f5a509f2fdb22ef4e5530652ef5386a065e48f75e6eeab243d32e7dada413"},
+   {Ui+"fonts_efigs_r_p.erp","6fcd0415d4c1ca48b83dfd3137487844847457347bb72fed2ec421ca38c897d7"}
+  };
+  foreach(var pair in entries){
+   string p=PathAt(game,pair.Key);var f=File.OpenRead(p);held.Add(f);
+   Need(Array.IndexOf(pair.Value.Split(' '),Hash(f))>=0,"Файл не совпадает с профилем Steam 1.27: "+pair.Key);
+   if(pair.Key.EndsWith(".exe",StringComparison.Ordinal))TranslationRepair.RequirePublisher(p);
+  }
+ }
+ static void CopyChecked(string source,string target,string expected){
+  if(!File.Exists(target)){
+   string tmp=Path.Combine(Path.GetDirectoryName(target),Guid.NewGuid().ToString("N")+".tmp");File.Copy(source,tmp,false);
+   try{Verify(tmp,expected);File.Move(tmp,target);}finally{if(File.Exists(tmp))File.Delete(tmp);}
+  }
+  Verify(target,expected);
+ }
+ static void ReplaceFrom(string source,string target,string expected){
+  string tmp=Path.Combine(Path.GetDirectoryName(target),Guid.NewGuid().ToString("N")+".tmp");File.Copy(source,tmp,false);
+  try{Verify(tmp,expected);File.Replace(tmp,target,null);}finally{if(File.Exists(tmp))File.Delete(tmp);}
+ }
+ static void Apply(string home,string game,bool classic,string op){
+  Closed();var held=new List<FileStream>();
+  try{
+   SupportDiagnostics.Stage(op,"font.profile","Steam 1.27 · проверка подписей и контрольных сумм");
+   Guard(game,held);
+   string folder=PathAt(game,".f1ru-v25-"+Original);
+   Verify(PathAt(folder,"game.dat"),Original);
+   using(File.Open(PathAt(folder,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+    Need(!File.Exists(PathAt(folder,"pending.json")),"Сначала завершите восстановление перевода.");
+    string dat=PathAt(game,"game.dat"),font=PathAt(game,Target),before=Hash(dat),oldFont=Hash(font);
+    Need(before==ClassicDat||before==ModernDat,"Сначала установите совместимый русский перевод для Steam 1.27.");
+    Need(oldFont==Classic||oldFont==Modern,"Неизвестный шрифт. Сначала проверьте файлы перевода.");
+    string expectedOld=before==ClassicDat?Classic:Modern,after=classic?ClassicDat:ModernDat,newFont=classic?Classic:Modern;
+    string savedDat=PathAt(folder,(before==ClassicDat?"font-classic.dat":"font-modern.dat")),savedFont=PathAt(folder,(before==ClassicDat?"font-classic.erp":"font-modern.erp"));
+    if(oldFont!=expectedOld){
+     // Only recover a split pair when both backups prove this exact prior state.
+     Verify(savedDat,before);Verify(savedFont,expectedOld);Closed();Verify(dat,before);Verify(font,oldFont);
+     ReplaceFrom(savedFont,font,expectedOld);Verify(font,expectedOld);oldFont=expectedOld;
+    }
+    if(before==after)return;
+    SupportDiagnostics.Stage(op,"font.backup","Сохранение предыдущего комплекта");
+    CopyChecked(dat,savedDat,before);CopyChecked(font,savedFont,oldFont);
+    string id=Guid.NewGuid().ToString("N"),staged=PathAt(folder,id+".dat"),asset=PathAt(folder,id+".erp");
+    bool madeDat=false,madeFont=false,changedDat=false,changedFont=false;
+    try{
+     File.Copy(savedDat,staged,false);madeDat=true;
+     // The two verified localized archives differ only in the Russian font resource length record.
+     using(var f=File.Open(staged,FileMode.Open,FileAccess.Write,FileShare.None)){
+      f.Position=93448016;string record=classic?"bcff6a592fc8ebd440bac181a85dfa1e":"f5c6c02579793a28c791a4488933f901";
+      for(int i=0;i<32;i+=2)f.WriteByte(Convert.ToByte(record.Substring(i,2),16));f.Flush(true);
+     }
+     var bytes=FontBytes(home,classic);using(var f=File.Open(asset,FileMode.CreateNew,FileAccess.Write,FileShare.None)){madeFont=true;f.Write(bytes,0,bytes.Length);f.Flush(true);}
+     Verify(staged,after);Verify(asset,newFont);Verify(font,oldFont);Verify(dat,before);Closed();
+     SupportDiagnostics.Stage(op,"font.commit","Замена шрифта и проверка результата");
+     File.Replace(asset,font,null);changedFont=true;File.Replace(staged,dat,null);changedDat=true;
+     Verify(font,newFont);Verify(dat,after);
+    }catch{
+     if(changedDat){Verify(dat,after);ReplaceFrom(savedDat,dat,before);}
+     if(changedFont){Verify(font,newFont);ReplaceFrom(savedFont,font,oldFont);}
+     throw;
+    }finally{if(madeDat&&File.Exists(staged))File.Delete(staged);if(madeFont&&File.Exists(asset))File.Delete(asset);}
+   }
+  }finally{foreach(var stream in held)stream.Dispose();}
+ }
+ static string Problem(Exception ex){
+  return ex is UnauthorizedAccessException?"Windows отказала в доступе. Проверьте права записи в папку игры. "+ex.Message:ex.Message;
+ }
+ public static void Show(IWin32Window owner,string home,string game,bool testing){
+  using(var f=new Form())using(var first=Preview(false))using(var second=Preview(true)){
+   f.Text="Шрифт в игре";f.ClientSize=new Size(686,463);f.StartPosition=FormStartPosition.CenterParent;f.FormBorderStyle=FormBorderStyle.FixedDialog;
+   f.MaximizeBox=false;f.MinimizeBox=false;f.AutoScaleDimensions=new SizeF(96,96);f.AutoScaleMode=AutoScaleMode.Dpi;
+   f.Font=new Font("Segoe UI",10);f.BackColor=Color.FromArgb(29,33,38);f.ForeColor=Color.White;
+   var modern=new RadioButton{Text="Современный",Bounds=new Rectangle(24,18,220,36),Checked=true};
+   var classic=new RadioButton{Text="Классический · v0.28",Bounds=new Rectangle(266,18,305,36)};
+   var picture=new PictureBox{Bounds=new Rectangle(24,61,638,194),SizeMode=PictureBoxSizeMode.Zoom,Image=first};
+   modern.CheckedChanged+=delegate{picture.Image=modern.Checked?first:second;};
+   var help=new Label{Text="Образец из игровых шрифтов. В игре масштаб может отличаться. Смена доступна после установки перевода для Steam 1.27 с английским языком игры.",Bounds=new Rectangle(24,268,638,52)};
+   var state=new Label{Text="Определяем установленный шрифт…",Bounds=new Rectangle(24,328,638,69)};
+   var apply=new Button{Text="Применить шрифт",Enabled=false,Bounds=new Rectangle(24,400,310,40),BackColor=Color.White,ForeColor=Color.Black,FlatStyle=FlatStyle.Flat};
+   var close=new Button{Text="Закрыть",Bounds=new Rectangle(352,400,310,40),FlatStyle=FlatStyle.Flat};
+   f.Controls.AddRange(new Control[]{modern,classic,picture,help,state,apply,close});close.Click+=delegate{f.Close();};
+   bool busy=false;f.FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};
+   f.Shown+=delegate{
+    if(testing){state.Text="Предпросмотр. Файлы игры не изменяются.";return;}
+    busy=true;close.Enabled=modern.Enabled=classic.Enabled=false;
+    ThreadPool.QueueUserWorkItem(delegate{
+     bool can=false,isClassic=false;string message;
+     try{
+      string d=Hash(PathAt(game,"game.dat"));
+      Need(d==ModernDat||d==ClassicDat,"Нет подходящего установленного перевода Steam 1.27. Доступен только просмотр.");
+      string a=Hash(PathAt(game,Target));Need(a==Classic||a==Modern,"Файл шрифта не опознан. Проверьте перевод.");
+      isClassic=d==ClassicDat;can=true;
+      message=isClassic!=(a==Classic)?"Файлы не совпадают. При применении проверим предыдущую копию.":"Сейчас установлен: "+(isClassic?"классический · v0.28":"современный")+". Для возврата выберите другой вариант.";
+     }catch(Exception ex){message=Problem(ex);}
+     f.BeginInvoke((Action)delegate{busy=false;close.Enabled=modern.Enabled=classic.Enabled=true;classic.Checked=isClassic;state.Text=message;apply.Enabled=can;});
+    });
+   };
+   apply.Click+=delegate{
+    if(testing||busy)return;bool choice=classic.Checked;
+    if(MessageBox.Show(f,"Закройте игру. Лаунчер проверит и сохранит текущую пару файлов, затем при необходимости заменит русский шрифт и его запись в game.dat. Продолжить?","Смена шрифта",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
+    busy=true;apply.Enabled=close.Enabled=classic.Enabled=modern.Enabled=false;state.Text="Проверяем файлы и применяем шрифт…";
+    ThreadPool.QueueUserWorkItem(delegate{
+     string op=SupportDiagnostics.Begin("font",choice?"classic":"modern",game),message;
+     try{Apply(home,game,choice,op);message="Проверено. Установлен "+(choice?"классический шрифт v0.28.":"современный шрифт.");SupportDiagnostics.End(op,0,message,null);}
+     catch(Exception ex){message=Problem(ex);SupportDiagnostics.End(op,1,message,ex);}
+     f.BeginInvoke((Action)delegate{state.Text=message;busy=false;apply.Enabled=close.Enabled=classic.Enabled=modern.Enabled=true;});
+    });
+   };
+   f.ShowDialog(owner);
+  }
+ }
+}
+

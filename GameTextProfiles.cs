@@ -8,8 +8,9 @@ using System.Text.RegularExpressions;
 // UI state is bound to the exact selected directory and translation variant.
 sealed class GameTextProfile {
  public string GameVersion, TextVersion, Channel, GamePath, Variant;
- public int Records;
- public bool Stable { get { return (GameVersion=="1.26"||GameVersion=="1.27")&&Records==56134&&Channel=="stable"; } }
+ public int Records; public string CatalogPlatform;
+ public string DisplayGame {get{return CatalogPlatform==null?"F1 25 "+GameVersion:(CatalogPlatform=="ea"?"EA app":"Steam")+" · профиль "+GameVersion;}}
+ public bool Stable { get { return CatalogPlatform==null&&(GameVersion=="1.26"||GameVersion=="1.27")&&Records==56134&&Channel=="stable"; } }
  public bool Matches(string game,string variant){try{return String.Equals(GamePath,GameTextProfiles.CanonicalPath(game),StringComparison.OrdinalIgnoreCase)&&Variant==variant;}catch{return false;}}
 }
 static class GameTextProfiles {
@@ -25,7 +26,12 @@ static class GameTextProfiles {
   int records=Int32.Parse(match.Groups[2].Value);
   Require(records==(version=="1.18"?56439:(version=="1.20"||version=="1.24")?55991:56134),"Число строк не соответствует версии игры.");
   Require(channel==((version=="1.26"||version=="1.27")?"stable":"pinned"),"Канал текста не соответствует версии игры.");
-  return new GameTextProfile{GameVersion=version,Records=records,TextVersion=match.Groups[3].Value,Channel=channel,GamePath=CanonicalPath(game),Variant=variant};
+  string catalog=null;var markers=Regex.Matches(output??"",@"^CATALOG_PROFILE[^\r\n]*",RegexOptions.Multiline);
+  if(markers.Count>0){
+   var tag=Regex.Match(markers[0].Value,@"^CATALOG_PROFILE platform=(steam|ea) template=1\.27 source=signed$");
+   Require(markers.Count==1&&tag.Success&&version=="1.27"&&channel=="stable","Ответ каталога не соответствует профилю игры.");catalog=tag.Groups[1].Value;
+  }
+  return new GameTextProfile{CatalogPlatform=catalog,GameVersion=version,Records=records,TextVersion=match.Groups[3].Value,Channel=channel,GamePath=CanonicalPath(game),Variant=variant};
  }
  // This independent API check deliberately accepts only bundled executable
  // identities. It never executes the game, writes a lock, or downloads data.

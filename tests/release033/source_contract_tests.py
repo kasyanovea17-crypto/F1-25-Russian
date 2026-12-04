@@ -49,17 +49,23 @@ def main():
     check(digest(json.dumps(ea, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')) ==
           '9b57eff097335547bbdcdd2a0f90b0e395bd5e8b6366b8db8ae286ac03a8a015', 'EA app 1.27 exact audited resource profile')
     check(ea['protected_signatures'] == {'EAAntiCheat.GameServiceLauncher.exe': 'Electronic Arts, Inc.'} and
-          sum('protected_signatures' in p for p in manifest['native_profiles']) == 1 and
-          json.dumps(manifest).count('a7e72cc8c390e8a9036d4663d45cab7411a15217a9ebf04ad163b82548c4e136') == 1, 'EA app 1.27 exclusive exact-hash plus signer gate')
+          sum('protected_signatures' in p for p in manifest['native_profiles']) == 2 and
+          json.dumps(manifest).count('a7e72cc8c390e8a9036d4663d45cab7411a15217a9ebf04ad163b82548c4e136') == 1, 'EA app 1.27 exclusive digest and two signed profiles')
+    december = '0596c7790193648594f748900d08b16d209aa02d738a501a684e54192984ecb2'
+    check(json.dumps(manifest).count(december) == 1, 'December digest appears exactly once across all profiles')
     manifest['native_profiles'].remove(ea)
     new_profiles = [p for p in manifest['native_profiles'] if p.get('game_version') == '1.27']
     check(len(new_profiles) == 1, 'one exact Steam127 profile')
-    # Permit exactly one additional official launcher in exactly this profile.
+    check(new_profiles[0].get('platform') == 'steam' and
+          new_profiles[0].get('protected_signatures') == ea['protected_signatures'],
+          'Steam127 requires the same exact publisher policy as EA app')
     ea_127_new = 'fd6fe2849ac3ded893af219407657e3bd8995fbebc38b5a63cb58976e2791a25'
     ea_127_launchers = new_profiles[0]['protected']['EAAntiCheat.GameServiceLauncher.exe']
-    check(ea_127_launchers == [EA_REVISIONS[-1], ea_127_new], 'Steam127 exact original and updated EA launchers')
+    check(ea_127_launchers == [EA_REVISIONS[-1], ea_127_new, december], 'Steam127 exact original and updated EA launchers')
     check(json.dumps(manifest).count(ea_127_new) == 1, 'updated EA launcher scoped only to Steam127')
-    # Normalize this one field before comparing the entire previous audited profile.
+    # Only normalize the audited additions after checking their exact values.
+    del new_profiles[0]['protected_signatures']
+    ea_127_launchers.pop()
     ea_127_launchers.pop()
     check(digest(json.dumps(new_profiles[0], ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')) == '539bb2ce0183d67ec0edd423cb0c17a11d9aebc187535121dc411af69b1dda51', 'Steam127 exact audited resource profile')
     manifest['native_profiles'].remove(new_profiles[0])
@@ -134,6 +140,57 @@ foreach($name in @('F1_25.exe','EAAntiCheat.GameServiceLauncher.exe','EAAntiChea
 }
 Write-Output ('PROTECTED_GUARD_FIXTURES_PASS checks='+$checks+' matrix_cases=48 filesystem_writes=0 protection_changes=0')
 '''
+    gate_source = re.search(r'(?ms)^function OpenExactPublisherGuard\b.*?^\}', engine).group(0)
+    fixture += '\n' + gate_source + r'''
+# Test the production decision and handle lifetime on an inert fixture only.
+$fixturePath=Join-Path $PSScriptRoot 'publisher-fixture.txt'
+[IO.File]::WriteAllText($fixturePath,'inert test data')
+$target='EAAntiCheat.GameServiceLauncher.exe'
+function Inside($name){if($name -cne $target){throw 'Wrong path'};return $fixturePath}
+function Hash($file){
+ if($file -cne $fixturePath){throw 'Unexpected file'}
+ $script:HashCalls++
+ if($case -eq 'unknown' -or ($case -eq 'changed' -and $script:HashCalls -gt 1)){return ('b'*64)}
+ return ('a'*64)
+}
+function ValidPublisher($file,$organization){
+ $script:PublisherCalls++
+ return ($file -ceq $fixturePath -and $organization -ceq 'Electronic Arts, Inc.' -and $case -ne 'invalid')
+}
+$cases=0
+foreach($platform in 'steam','ea'){
+ foreach($case in 'valid','unknown','invalid','changed','missing','null','wrongIssuer','extraRule','micro','otherPlatform','otherVersion'){
+  $profile=[pscustomobject]@{
+   platform=$platform; game_version='1.27'; micro_compatibility=$null
+   protected=[pscustomobject]@{$target=@(('a'*64))}
+   protected_signatures=[pscustomobject]@{$target='Electronic Arts, Inc.'}
+  }
+  switch($case){
+   'missing' {$profile.PSObject.Properties.Remove('protected_signatures')}
+   'null' {$profile.protected_signatures=$null}
+   'wrongIssuer' {$profile.protected_signatures.$target='Other'}
+   'extraRule' {$profile.protected_signatures | Add-Member NoteProperty Other 'Other'}
+   'micro' {$profile.micro_compatibility=$true}
+   'otherPlatform' {$profile.platform='unknown'}
+   'otherVersion' {$profile.game_version='1.26'}
+  }
+  $script:HashCalls=0;$script:PublisherCalls=0;$held=$null;$rejected=$false
+  try{$held=OpenExactPublisherGuard $profile}catch{$rejected=$true}
+  try{
+   if($rejected -ne ($case -ne 'valid')){throw "Incorrect decision: $platform $case"}
+   if(!$rejected -and (!($held -is [IO.FileStream]) -or !$held.CanRead -or $held.CanWrite -or
+      $script:HashCalls -ne 2 -or $script:PublisherCalls -ne 1)){throw 'Missing read handle or incomplete verification'}
+   if($case -eq 'invalid' -and $script:PublisherCalls -ne 1){throw 'Publisher not checked'}
+   if($case -eq 'changed' -and $script:HashCalls -ne 2){throw 'Final hash not checked'}
+   if($case -eq 'unknown' -and $script:PublisherCalls -ne 0){throw 'Unexpected publisher fallback'}
+  }finally{if($held -is [IO.FileStream]){$held.Dispose()}}
+  # Exclusive read must succeed after every failure and after caller disposal.
+  [IO.File]::Open($fixturePath,'Open','Read','None').Dispose()
+  $cases++
+ }
+}
+Write-Output ('EXACT_PUBLISHER_PASS cases='+$cases)
+'''
     ps1 = work / 'protected_guard_fixtures.ps1'
     ps1.write_text(fixture, encoding='utf-8-sig')
     powershell = Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
@@ -142,6 +199,7 @@ Write-Output ('PROTECTED_GUARD_FIXTURES_PASS checks='+$checks+' matrix_cases=48 
                             encoding='utf-8', errors='replace', timeout=60)
     check(result.returncode == 0 and 'PROTECTED_GUARD_FIXTURES_PASS checks=66 matrix_cases=48' in result.stdout,
           'actual guard pure fixture matrix')
+    check('EXACT_PUBLISHER_PASS cases=22' in result.stdout.splitlines(), 'exact publisher guard matrix on Steam and EA')
     launcher = (ROOT / 'Launcher.cs').read_text('utf-8-sig')
     check('Text="F1 25 · На русском · 0.33.2 · новый интерфейс"' in launcher, 'UI release version')
     check('"Голос инженера · выбор озвучки"' in launcher and 'engineerVoiceButton.Click+=(a,e)=>ShowEngineerVoiceChild();' in launcher,
@@ -158,7 +216,7 @@ Write-Output ('PROTECTED_GUARD_FIXTURES_PASS checks='+$checks+' matrix_cases=48 
           'engineer automated test entry')
     check(launcher.count('StartupDiagnostics.Message(ex)') >= 3, 'typed startup and operation diagnostics integrated')
     report = dict(status='PASS', checks=len(checks) + 66, source_assertions=checks,
-                  guard_fixture_matrix_cases=48, guard_checks=66, game_modified=False,
+                  guard_fixture_matrix_cases=48, guard_checks=66, exact_publisher_cases=22, game_modified=False,
                   production_data_used=False, protection_changes=0,
                   command=dict(argv=argv, input='pure synthetic hash/publisher/header fixtures; stdin empty',
                                stdout=result.stdout, stderr=result.stderr, exit_status=result.returncode),

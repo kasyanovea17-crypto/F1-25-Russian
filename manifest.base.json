@@ -933,7 +933,8 @@
         ],
         "EAAntiCheat.GameServiceLauncher.exe": [
           "b8c1df3cd45f362df88c5a5aa3aeca23e06be1a48c09b292bede7aedf2d87a0d",
-          "fd6fe2849ac3ded893af219407657e3bd8995fbebc38b5a63cb58976e2791a25"
+          "fd6fe2849ac3ded893af219407657e3bd8995fbebc38b5a63cb58976e2791a25",
+          "0596c7790193648594f748900d08b16d209aa02d738a501a684e54192984ecb2"
         ],
         "EAAntiCheat.cfg": [
           "a470ffdb8b308a896eea300fa0224940ee3d3df1bd7c277a94402ad91d6530f5"
@@ -974,6 +975,9 @@
           "sha256": "96b28cbdbb82508b66c6ccc6c829501561237895d9c622512e169d5e66022161"
         }
       ],
+      "protected_signatures": {
+        "EAAntiCheat.GameServiceLauncher.exe": "Electronic Arts, Inc."
+      },
       "platform": "steam",
       "build_label": "Steam 1.27.0 / build 26566308",
       "game_version": "1.27"

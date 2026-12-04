@@ -61,14 +61,19 @@ def main():
   need(digest(PACKAGE/name)==digest(source),'Staged package is stale: '+name)
   source_runtime_pins[name]=digest(source)
  text=run('DIAGNOSTIC_CORE',[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'tests/diagnostics/support_core_tests.ps1','-OutputDirectory',REPORTS/'diagnostic-core'])
- need('SUPPORT_DIAGNOSTICS_TESTS_PASS checks=43' in text,'Diagnostic core regression');counts['diagnostic_core_checks']=43
+ need('SUPPORT_DIAGNOSTICS_TESTS_PASS checks=66' in text,'Diagnostic core regression');counts['diagnostic_core_checks']=66
  diagnostic_ui=compile_test('ReleaseDiagnosticsUI',[ROOT/'tests/diagnostics/UiDiagnosticsTests.cs']);output=REPORTS/'DIAGNOSTIC_UI.txt'
  text=run('DIAGNOSTIC_UI',[diagnostic_ui,PACKAGE/'Launcher.exe',REPORTS/'diagnostic-ui',output],output)
- need('DIAGNOSTIC_UI_PASS checks=46' in text,'Diagnostic UI regression');counts['diagnostic_ui_checks']=46
+ need('DIAGNOSTIC_UI_PASS checks=70' in text,'Diagnostic UI regression');counts['diagnostic_ui_checks']=70
  text=run('DIAGNOSTIC_VOICE',[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'tests/diagnostics/voice_journal_tests.ps1','-Source',ROOT,'-Output',ROOT.parent/('diagnostic-voice-ci-'+uuid.uuid4().hex)])
  need('VOICE_JOURNAL_PASS checks=59' in text,'Voice diagnostic regression');counts['diagnostic_voice_checks']=59
  text=run('DIAGNOSTIC_TEXT',[sys.executable,ROOT/'tests/diagnostics/text_journal_regression.py','--source',ROOT,'--output',REPORTS/'diagnostic-text'])
  need('TEXT_JOURNAL_WRAPPER_PASS checks=12' in text and 'TEXT_JOURNAL_SOURCE_PASS checks=7' in text,'Text diagnostic regression');counts['diagnostic_text_checks']=19
+ feed=compile_test('CatalogFeedTests',[ROOT/'CatalogFeed.cs',ROOT/'tests/catalog/CatalogFeedTests.cs'])
+ text=run('CATALOG_FEED',[feed,REPORTS/'catalog-feed'])
+ need('CATALOG_FEED_TESTS_PASS checks=51' in text,'Local catalog verifier or cache regression');counts['catalog_feed_checks']=51
+ text=run('CATALOG_ENGINE',[PS,'-NoProfile','-NonInteractive','-File',ROOT/'tests/catalog/EngineCatalogTests.ps1'])
+ need('CATALOG_ENGINE_PASS checks=39' in text,'Catalog identity or archive regression');counts['catalog_engine_checks']=39
  run('STARTUP_REGRESSIONS',[sys.executable,ROOT/'tests/release033/startup_regressions.py','--work',REPORTS/'startup033'])
  startup=read(REPORTS/'startup033/artifact.json');need(startup['status']=='PASS' and startup['checks']==80,'Startup recovery/diagnostic regressions');counts['startup_checks']=80
  run('ENGINEER_PROCESS_GUARD',[PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',ROOT/'tests/release033/EngineerProcessTests.ps1','-Output',REPORTS/'ENGINEER_PROCESS.json'])
@@ -76,8 +81,8 @@ def main():
  run('ENGINEER_PRIVILEGE_GUARD',[PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',ROOT/'tests/release033/EngineerPrivilegeTests.ps1','-SourceRoot',ROOT,'-Output',REPORTS/'ENGINEER_PRIVILEGE.json'])
  privilege_guard=read(REPORTS/'ENGINEER_PRIVILEGE.json');need(privilege_guard['status']=='PASS' and privilege_guard['checks']==43 and privilege_guard['elevatedResult'] is True and privilege_guard['nonElevatedResult'] is False and privilege_guard['gameWrites'] is False,'Privilege guard regressions');counts['engineer_privilege_checks']=43
  run('SOURCE_CONTRACTS',[sys.executable,ROOT/'tests/release033/source_contract_tests.py','--work',REPORTS/'source-contracts033'])
- contracts=read(REPORTS/'source-contracts033/artifact.json');need(contracts['status']=='PASS' and contracts['checks']==92,'Source contract regressions');counts['source_contract_checks']=92
- for flag,name,key,count in [('--self-test','UI','ui_checks',205),('--speech-self-test','SPEECH_UI','speech_ui_checks',48),('--max-voice-self-test','MAX_UI','max_ui_checks',52),('--engineer-voice-self-test','ENGINEER_UI','engineer_ui_checks',41)]:
+ contracts=read(REPORTS/'source-contracts033/artifact.json');need(contracts['status']=='PASS' and contracts['checks']==95,'Source contract regressions');counts['source_contract_checks']=95
+ for flag,name,key,count in [('--self-test','UI','ui_checks',239),('--speech-self-test','SPEECH_UI','speech_ui_checks',48),('--max-voice-self-test','MAX_UI','max_ui_checks',52),('--engineer-voice-self-test','ENGINEER_UI','engineer_ui_checks',41)]:
   _,text=hook(PACKAGE/'Launcher.exe',flag,'NATIVE_'+name);match=re.search(r'checks=(\d+)',text)
   need(match and int(match[1])==count,'Unexpected '+name+' result');counts[key]=count;native.append(text.strip())
  profile=compile_test('ReleaseProfileTests',[TESTS/'Profile120GateTests.cs',ROOT/'Updater.cs',ROOT/'GameTextProfiles.cs',ROOT/'TranslationVariants.cs'])
@@ -127,9 +132,11 @@ def main():
   need(not any(name.lower() in ('game.dat','f1_25.exe') or name.lower().endswith('/game.dat') or any(part in ('test','tests','fixtures') for part in name.lower().split('/')[:-1]) for name in names),'Test or game binary in package')
  for flag,name,key in [('--self-test','PUBLIC_UI','ui_checks'),('--speech-self-test','PUBLIC_SPEECH','speech_ui_checks'),('--max-voice-self-test','PUBLIC_MAX','max_ui_checks'),('--engineer-voice-self-test','PUBLIC_ENGINEER','engineer_ui_checks')]:
   _,text=hook(EXE,flag,name);need('checks='+str(counts[key]) in text,'Public '+name+' mismatch')
+ _,ctext=hook(EXE,'--catalog-self-test','PUBLIC_CATALOG');need('CATALOG_PACKAGE_PASS exact_pairs=4' in ctext,'Signed seed in outer EXE')
  output,_=hook(EXE,'--bundle-self-test','BUNDLE');bundle=read(output);need(bundle['status']=='PASS' and bundle['files']==PACKAGE_FILES and bundle['textUpdatesPreserved'],'Bundle self-test')
  output,_=hook(EXE,'--launch-context-self-test','PUBLIC_CONTEXT');context=read(output)
  need(context['status']=='PASS' and context['singleExe'] and Path(context['launcherDirectory'])==EXE.parent and Path(context['packageDirectory'])!=EXE.parent,'Outer EXE directory lost')
+ need(context['buildLabel']=='ID комплекта: '+manifest['archiveSha256'][:12],'Running EXE must report the exact packaged archive identity')
  need(context['gameWrites']==context['registryWrites']==0 and not context['gameLaunched'],'Context side effects')
  validate_contract()
  for name,expected in source_runtime_pins.items():
