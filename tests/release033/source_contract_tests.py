@@ -61,8 +61,10 @@ def main():
           'Steam127 requires the same exact publisher policy as EA app')
     ea_127_new = 'fd6fe2849ac3ded893af219407657e3bd8995fbebc38b5a63cb58976e2791a25'
     ea_127_launchers = new_profiles[0]['protected']['EAAntiCheat.GameServiceLauncher.exe']
-    check(ea_127_launchers == [EA_REVISIONS[-1], ea_127_new, december], 'Steam127 exact original and updated EA launchers')
+    check(ea_127_launchers == [EA_REVISIONS[-1], ea_127_new, december, '50b14db983fcd4dd4240065694a31b31a77959b5e48bf8600ac17e07c7019ba6'], 'Steam127 exact original and updated EA launchers')
     check(json.dumps(manifest).count(ea_127_new) == 1, 'updated EA launcher scoped only to Steam127')
+    assert json.dumps(manifest).count('50b14db983fcd4dd4240065694a31b31a77959b5e48bf8600ac17e07c7019ba6') == 1
+    ea_127_launchers.pop()
     # Only normalize the audited additions after checking their exact values.
     del new_profiles[0]['protected_signatures']
     ea_127_launchers.pop()

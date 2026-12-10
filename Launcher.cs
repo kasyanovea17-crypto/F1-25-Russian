@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -31,7 +31,7 @@ static class TextEngineBridge {
    Mutation(action);
    for(int n=0;n<Pins.GetLength(0);n++)if(Hash(Hold(home,Pins[n,0],4194304))!=Pins[n,1])throw new IOException("Модуль установки изменён. Переоткройте исходный комплект: "+Pins[n,0]);
    Hold(home,"manifest.json",262144);var manifest=Updates.Read(Path.Combine(home,"manifest.json"));object raw;
-   if(Updates.InstallContractHash(manifest)!="4f591a878425794b012767f96e293b451c231282a95cfdd18f37bc3f39eea309")throw new InvalidDataException("Описание установки изменено. Переоткройте исходный комплект лаунчера.");
+   if(Updates.InstallContractHash(manifest)!="642c610a4c563ed360527e56de638d009bcd15157a3ad92de4faf59a180853ad")throw new InvalidDataException("Описание установки изменено. Переоткройте исходный комплект лаунчера.");
    Updates.ValidateMutableText(manifest,"0.15.6","96b28cbdbb82508b66c6ccc6c829501561237895d9c622512e169d5e66022161",new string[]{"8b39a89c1b88a7b4fead950e5ade103e4f0905ac38d19bb41376575488dd3347","d4c577bdc47540bd32f17c5f63045afd92445d41cad1cd9ddce4150e940db78d","1cf0970adfdf681b0d6e6a0501943106de2f010c241dad6f846143242d760c94","5b1a60cb2295794104144e3e40630b2472883ec1f077e261cd3f7852d81e9d7f","8c06bf5882fb185b4864f8e412f2de6d8bd6eb5087e88c99626113b489fee6fa","1dbf258f4707857fd37414f680dcdd54167ca89b4d0f6b4f99a40f32740d13e8","cfe0a0bb5db47707c9822572c62fcf206d351a9f2cef82a999777c449aac905e","6a3b951d07d3b77dfdced827e0d1422dfa49bc82868c5101075153a7ef84fe7e","e121be4a39a786c8e28a64fd190bf17e2a02b68140b1b28adcae81eee9da1c05","1f6c91f1cc7d1ffa13508e74ca08e65d504f8288f5fa98208794372c788e112b","45199bc7188adabce90453509bdab95b1fcfa2f41ad5092a859f815f105a50cb"});
    if(action=="restore")return; // Restore reads verified game backups, not installation payloads.
    if(!manifest.TryGetValue("payload",out raw)||!(raw is Dictionary<string,object>))throw new InvalidDataException("В комплекте отсутствует список ресурсов.");
@@ -472,6 +472,7 @@ sealed partial class Launcher : Form {
  const string DefaultErrorHint="Откройте журнал. Если нужна помощь, сохраните отчёт и передайте ZIP разработчику.";
  static string ErrorReason(string output){string reason=(output??"").Trim();const string marker="ОШИБКА:";int at=reason.LastIndexOf(marker,StringComparison.OrdinalIgnoreCase);return at<0?reason:reason.Substring(at+marker.Length).Trim();}
  static string NextStep(int code,string reason){
+  if(reason.IndexOf("[EA_PROFILE]",StringComparison.Ordinal)>=0)return "Для новой установки нужен обновлённый профиль. Сохраните ZIP-отчёт. Не удаляйте файлы EA или уже установленный перевод.";
   if(code==1223)return "Чтобы продолжить, повторите операцию и подтвердите запрос Windows.";
   if(reason.StartsWith("[CLASSIC_FONT]",StringComparison.Ordinal))return "Если нужен классический шрифт, оставьте установку как есть. Этот каталог предназначен для штатных игровых файлов.";
   if(code==3)return "Закройте игру. В меню «Ещё» выберите «Вернуть оригинал», затем повторите проверку.";
@@ -557,6 +558,9 @@ sealed partial class Launcher : Form {
    }
    try{var result=TextEngineBridge.Execute(home,action,game,variant);output=result.Output;code=result.Code;}
    catch(Exception ex){output=StartupDiagnostics.Message(ex);}
+   if(action=="prepare"&&code==1&&String.Equals(ErrorReason(output),"Файл не соответствует профилю совместимости; исходный файл сохранён: EAAntiCheat.GameServiceLauncher.exe",StringComparison.OrdinalIgnoreCase)){
+    output=output.TrimEnd()+"\r\nОШИБКА: "+FontChoice.DescribeTranslation(game);
+   }
    if(code==0&&action=="install"){
     string backupOp=SupportDiagnostics.Begin("care","backup",game);
     try{string info=SaveCareCopy(home,game);SupportDiagnostics.End(backupOp,0,info,null);output+="\r\n"+info;}
@@ -768,6 +772,24 @@ internal static class FontChoice {
  const string ModernDat="9c93b8251d0c6f576c2e346247edb47a789da2837f7e2da4fedb2d434986cdec",ClassicDat="070df27be57f5bd00c3b80d2c30773047a9c781d6ede7fc75556c2df8cf8cdc2";
  const string Original="a9ba34ba392fe5e3c78949619666267d76746d522691426bedde1e5666afa7ec";
  const string Ui=@"2025_asset_groups\ui_package\",Target=Ui+"fonts_russian_r_p.erp";
+ // Read-only evidence for the error dialog. Never authorizes an installation.
+ internal static string DescribeTranslation(string game){
+  string text,version="не определена";
+  try{version=System.Diagnostics.FileVersionInfo.GetVersionInfo(PathAt(game,"EAAntiCheat.GameServiceLauncher.exe")).FileVersion??version;}
+  catch(IOException){}catch(UnauthorizedAccessException){}catch(ArgumentException){}catch(System.ComponentModel.Win32Exception){}
+  try{
+   string d=Hash(PathAt(game,"game.dat"));
+   if(d==Original)text="Найден оригинальный game.dat Steam 1.27.";
+   else if(d!=ModernDat&&d!=ClassicDat)text="Состояние перевода не определено для этой версии game.dat.";
+   else{
+    string font=Hash(PathAt(game,Target));
+    text=font==(d==ModernDat?Modern:Classic)
+      ?"Русский перевод уже на диске. Шрифт: "+(d==ModernDat?"современный.":"классический.")
+      :"Русский game.dat найден, но шрифт не совпадает с ним.";
+   }
+  }catch(Exception ex){text="Проверка текста и шрифта не завершена: "+ex.GetType().Name+" (0x"+ex.HResult.ToString("X8")+").";}
+  return text+"\r\n[EA_PROFILE] Версия компонента EA не совпадает с профилем игры. EAAntiCheat.GameServiceLauncher.exe: "+version+". Установка остановлена.";
+ }
  internal static string ClassicDatFor(string modernDat){return modernDat==ModernDat?ClassicDat:"";}
  static void Need(bool ok,string msg){if(!ok)throw new InvalidDataException(msg);}
  static string Hex(byte[] b){return BitConverter.ToString(b).Replace("-","").ToLowerInvariant();}
