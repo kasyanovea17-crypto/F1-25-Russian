@@ -2,10 +2,19 @@
 audio/payload/* -text
 *.delta -text
 
-# Exact runtime bytes are authenticated by EngineerVoiceUI and the audio manifest.
+# Preserve the Ink media exactly in the local and single-EXE packages.
+assets/ink/*.jpg -text
+assets/ink/*.png -text
+assets/ink/*.mp4 -text
+assets/font-choice.zip -text
+
+# The optional engineer ZIP is distributed separately. Keep old archived
+# payloads binary-safe even though they are no longer launcher inputs.
 audio/engineer/*.cs -text
 audio/engineer/*.ps1 -text
 audio/engineer/payload/* -text
+*.bin -text
+*.nfs -text
 
 # These runtime modules are byte-pinned by the text/voice hosts.
 Engine.ps1 -text

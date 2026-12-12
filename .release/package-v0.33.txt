@@ -18,6 +18,10 @@ UI_VERIFICATION.txt
 Updater.cs
 assets/BOOTSTRAP-LICENSE.txt
 assets/bootstrap-icons.ttf
+assets/ink/first.jpg
+assets/ink/live.mp4
+assets/ink/brand.png
+assets/ink/race-lettering.png
 assets/redesign/PROVENANCE.json
 assets/redesign/header-source.jpg
 assets/redesign/hero-branded.png
@@ -50,11 +54,10 @@ speech/commands.ru.json
 Вернуть оригинал.cmd
 StartupDiagnostics.cs
 EngineerVoiceUI.cs
-audio/engineer/EngineerNefs.cs
-audio/engineer/EngineerVoice.ps1
-audio/engineer/EngineerVoiceHost.ps1
-audio/engineer/payload/engineer-voices.json
-audio/engineer/payload/engineer-voices.bin
+EngineerBanks.cs
+EngineerDownload.cs
+InkHome.cs
+InkMovie.cs
 SupportDiagnostics.cs
 CatalogFeed.cs
 updates/catalog-seed.signed

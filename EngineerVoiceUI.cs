@@ -1,135 +1,610 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
-using System.Web.Script.Serialization;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
-sealed class EngineerVoiceState {
- public string Selection,Status,Code,Message,Backup;public bool CanApply,CanRestore,GameRunning;
- static string Text(Dictionary<string,object>d,string k,int max,bool optional=false){object o;if(!d.TryGetValue(k,out o)||o==null){if(optional)return "";throw new InvalidDataException("Нет поля аудиомодуля: "+k);}if(!(o is string)||((string)o).Length>max)throw new InvalidDataException("Неверное поле аудиомодуля: "+k);return (string)o;}
- static bool Flag(Dictionary<string,object>d,string k){object o;if(!d.TryGetValue(k,out o)||!(o is bool))throw new InvalidDataException("Неверный флаг аудиомодуля: "+k);return (bool)o;}
- public static EngineerVoiceState Parse(string raw){
-  if(raw==null||raw.Length>262144)throw new InvalidDataException("Ответ аудиомодуля слишком велик.");var d=new JavaScriptSerializer{MaxJsonLength=262144,RecursionLimit=16}.DeserializeObject(raw)as Dictionary<string,object>;
-  if(d==null||!d.ContainsKey("schema")||!(d["schema"]is int)||(int)d["schema"]!=1||!d.ContainsKey("engineerSlots")||!(d["engineerSlots"]is int)||(int)d["engineerSlots"]!=1596||!Flag(d,"testOnly"))throw new InvalidDataException("Неожиданный пакет озвучки инженера.");
-  var s=new EngineerVoiceState{Selection=Text(d,"selection",20),Status=Text(d,"status",80),Code=Text(d,"code",120),Message=Text(d,"message",8000),Backup=Text(d,"backup",32768,true),CanApply=Flag(d,"canApply"),CanRestore=Flag(d,"canRestore"),GameRunning=Flag(d,"gameRunning")};
-  if(s.Selection!="english"&&s.Selection!="russian"&&s.Selection!="mixed"&&s.Selection!="unknown")throw new InvalidDataException("Неизвестный язык инженера.");if(s.CanApply&&(s.Selection=="unknown"||(s.Status!="ready"&&s.Status!="restored")))throw new InvalidDataException("Непроверенное состояние не разрешает изменение озвучки.");return s;
- }
-}
+sealed class EngineerVoiceWindow : Form
+{
+    private static readonly Color Ink = Color.FromArgb(23, 25, 30);
+    private static readonly Color Paper = Color.FromArgb(248, 248, 246);
+    private static readonly Color Grey = Color.FromArgb(83, 88, 98);
+    private static readonly Color Line = Color.FromArgb(218, 220, 224);
+    private static readonly Color Red = Color.FromArgb(199, 27, 42);
+    private static readonly Color Green = Color.FromArgb(18, 111, 75);
 
-sealed class EngineerVoiceWindow:Form {
- readonly string home,game;readonly bool readOnly;bool preview,busy,diagnosticsOpen;EngineerVoiceState state;
- readonly ComboBox choice;readonly Label stateTitle,description;readonly Button apply,refresh,verify,restore,close,back,topClose,diagnostics;readonly TextBox report;readonly Panel body;readonly ProgressBar progress;
- static readonly Color Bg=Color.FromArgb(25,28,32),Ink=Color.FromArgb(244,245,245),Muted=Color.FromArgb(157,164,170),Rule=Color.FromArgb(57,62,68);
- public string LastReport {get{return report.Text;}}
- public EngineerVoiceWindow(string packageHome,string gamePath):this(packageHome,gamePath,false){}
- EngineerVoiceWindow(string packageHome,string gamePath,bool ro){
-  if(!Path.IsPathRooted(packageHome)||!Path.IsPathRooted(gamePath))throw new ArgumentException("Нужны полные пути к игре и лаунчеру.");home=Path.GetFullPath(packageHome);game=Path.GetFullPath(gamePath);readOnly=ro;
-  Text="Голос инженера";ClientSize=new Size(590,570);FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;AutoScaleMode=AutoScaleMode.Dpi;AutoScaleDimensions=new SizeF(96,96);Font=new Font("Segoe UI",10.5f);BackColor=Bg;ForeColor=Ink;KeyPreview=true;DoubleBuffered=true;
-  back=ButtonAt(this,"Озвучка",24,16,120,false);back.Click+=(s,e)=>Close();topClose=ButtonAt(this,"",538,16,30,false);((UiButton)topClose).Glyph=0xf659;topClose.AccessibleName="Закрыть озвучку инженера";topClose.Click+=(s,e)=>Close();
-  LabelAt(this,"Голос инженера",28,64,525,36,18,FontStyle.Bold,Ink);
-  body=new Panel{Bounds=new Rectangle(0,112,590,372),BackColor=Bg,AutoScroll=true};Controls.Add(body);
-  LabelAt(body,"Выберите озвучку",28,0,520,25,11,FontStyle.Bold,Ink);
-  choice=new ComboBox{Bounds=new Rectangle(28,34,534,30),DropDownStyle=ComboBoxStyle.DropDownList,Font=new Font("Segoe UI",10.5f),AccessibleName="Озвучка инженера"};choice.Items.AddRange(new object[]{"Оригинальный инженер — English","Русский инженер — тест · 1596 фрагментов"});choice.SelectedIndex=0;body.Controls.Add(choice);choice.SelectedIndexChanged+=(s,e)=>RefreshButtons();
-  LabelAt(body,"Русский вариант — синтетическая тестовая озвучка.\nПять, семь, девять и составные сводки проверьте в гонке.",28,78,534,48,10.5f,FontStyle.Regular,Ink);
-  LabelAt(body,"Для игры выберите язык English в Steam или EA app.\nГолос Макса, русский текст и другие звуки не меняются.",28,139,534,48,10.5f,FontStyle.Regular,Muted);
-  body.Controls.Add(new Panel{Bounds=new Rectangle(28,204,534,1),BackColor=Rule});
-  stateTitle=LabelAt(body,"Состояние не проверено",28,220,534,25,11,FontStyle.Bold,Ink);description=LabelAt(body,"Нажмите «Проверить состояние». Выбор сам не применяется.",28,257,534,60,10.5f,FontStyle.Regular,Muted);description.AutoEllipsis=true;
-  apply=ButtonAt(body,"Применить выбор",28,322,258,true);refresh=ButtonAt(body,"Проверить состояние",302,322,260,false);verify=ButtonAt(body,"Проверить файлы",302,322,260,false);verify.Visible=false;
-  progress=new ProgressBar{Bounds=new Rectangle(28,369,534,3),Style=ProgressBarStyle.Marquee,Visible=false};body.Controls.Add(progress);
-  report=new TextBox{Bounds=new Rectangle(28,390,534,180),Multiline=true,ReadOnly=true,WordWrap=false,ScrollBars=ScrollBars.Both,Font=new Font("Consolas",9),BackColor=Color.FromArgb(17,19,21),ForeColor=Ink,Visible=false,AccessibleName="Полный отчёт озвучки инженера"};body.Controls.Add(report);
-  Controls.Add(new Panel{Bounds=new Rectangle(28,494,534,1),BackColor=Rule});diagnostics=ButtonAt(this,"Диагностика",28,515,115,false);restore=ButtonAt(this,"Вернуть предыдущую настройку",151,515,303,false);close=ButtonAt(this,"Закрыть",466,515,96,false);CancelButton=close;
-  close.Click+=(s,e)=>Close();refresh.Click+=(s,e)=>Run("status");verify.Click+=(s,e)=>Run("verify");diagnostics.Click+=(s,e)=>ToggleDiagnostics();
-  apply.Click+=(s,e)=>{if(!MayApply(state)||choice.SelectedIndex<0)return;string mode=choice.SelectedIndex==1?"russian":"english";string text=mode=="russian"?"Установить тестовую русскую озвучку инженера?\n\n1596 фрагментов. Произношение коротких чисел и игровые ветви ещё требуют проверки.\n\nОба текущих аудиобанка сохранятся. Другие звуки, русский текст и голос Макса не изменятся. Закройте игру.":"Вернуть оригинальные английские записи инженера?\n\nИзменятся только выбранные 1596 фрагментов. Другие звуки, моды и русский текст сохраняются.\n\nТекущие аудиобанки сохранятся для возврата. Закройте игру.";if(Confirm(text,"Выбор озвучки"))Run(mode);};
-  restore.Click+=(s,e)=>{if(MayRestore(state)&&Confirm("Вернуть точный состав аудиобанков, сохранённый перед последним изменением в этом модуле?\n\nЭто предыдущая настройка, она может быть русской. Для оригинального инженера выберите English в списке.\n\nЗакройте игру.","Предыдущая настройка"))Run("restore");};
-  Shown+=(s,e)=>{close.Focus();if(!readOnly)Run("status");};RefreshButtons();
- }
- static Label LabelAt(Control p,string text,int x,int y,int w,int h,float size,FontStyle style,Color color){var l=new Label{Text=text,Bounds=new Rectangle(x,y,w,h),Font=new Font("Segoe UI",size,style),ForeColor=color,BackColor=Color.Transparent};p.Controls.Add(l);return l;}
- static Button ButtonAt(Control p,string text,int x,int y,int width,bool primary){var b=new UiButton{Text=text,Bounds=new Rectangle(x,y,width,primary?42:34),Primary=primary,Font=new Font("Segoe UI",10.5f),AccessibleName=text};p.Controls.Add(b);return b;}
- internal static bool Mutation(string a){return a=="russian"||a=="english"||a=="restore";}
- internal static bool MayApply(EngineerVoiceState s){return s!=null&&s.CanApply&&!s.GameRunning;}
- internal static bool MayRestore(EngineerVoiceState s){return s!=null&&s.CanRestore&&!s.GameRunning;}
- void RefreshButtons(){
-  bool active=!busy&&(!readOnly||preview),same=state!=null&&MayApply(state)&&state.Selection==(choice.SelectedIndex==1?"russian":"english");
-  choice.Enabled=active;apply.Enabled=active&&MayApply(state)&&!same;
-  apply.Text=state!=null&&state.GameRunning?"Закройте игру":same?"Уже установлено":"Применить выбор";apply.AccessibleName=apply.Text;
-  refresh.Enabled=active;verify.Enabled=active;restore.Enabled=active&&MayRestore(state);close.Enabled=!busy;back.Enabled=!busy;topClose.Enabled=!busy;diagnostics.Enabled=!busy;progress.Visible=busy;
-  if(!busy&&state!=null){description.Text=state.GameRunning?"Закройте F1 25 и нажмите «Проверить состояние».\nОзвучку меняем только при закрытой игре.":same?"Выбранная озвучка уже установлена. Повторное применение не требуется. Для смены голоса выберите другой вариант.":state.Message;description.AccessibleDescription=description.Text;}
- }
- void Apply(EngineerVoiceState s,string raw){state=s;choice.SelectedIndex=s.Selection=="russian"?1:0;stateTitle.Text=s.Selection=="russian"?"Русский инженер установлен":s.Selection=="english"?"Оригинальный инженер установлен":s.Selection=="mixed"?"Смешанная озвучка":"Состояние не определено";description.Text=s.Message+(s.GameRunning?"\nИгра запущена: изменение файлов отложено.":"");description.AccessibleDescription=description.Text;report.Text=raw;RefreshButtons();}
- void ToggleDiagnostics(){diagnosticsOpen=!diagnosticsOpen;report.Visible=diagnosticsOpen;body.AutoScrollMinSize=diagnosticsOpen?new Size(0,report.Bottom+16):Size.Empty;diagnostics.Text=diagnosticsOpen?"Скрыть отчёт":"Диагностика";if(diagnosticsOpen)body.ScrollControlIntoView(report);else body.AutoScrollPosition=Point.Empty;}
- bool Confirm(string text,string title){if(readOnly)return false;return MessageBox.Show(this,text,title,MessageBoxButtons.OKCancel,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)==DialogResult.OK;}
- protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);using(var p=Shape.Round(new Rectangle(0,0,ClientSize.Width-1,ClientSize.Height-1),16))using(var pen=new Pen(Rule))e.Graphics.DrawPath(pen,p);}
- protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(ClientSize.Width>32&&ClientSize.Height>32){var previous=Region;using(var p=Shape.Round(ClientRectangle,16))Region=new Region(p);if(previous!=null)previous.Dispose();}}
- protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Escape){e.Handled=true;e.SuppressKeyPress=true;if(!busy)Close();return;}base.OnKeyDown(e);}
- protected override void OnFormClosing(FormClosingEventArgs e){if(busy){e.Cancel=true;return;}base.OnFormClosing(e);}
- internal static EngineerVoiceWindow CreatePreview(string home,string example){
-  if(example!="supported"&&example!="installed"&&example!="english"&&example!="unsupported"&&example!="diagnostics")throw new ArgumentException("Неизвестное состояние предпросмотра.");var w=new EngineerVoiceWindow(Path.GetFullPath(home),Path.GetFullPath(home),true);w.preview=true;bool russian=example=="installed",supported=example!="unsupported";var d=new Dictionary<string,object>{{"schema",1},{"engineerSlots",1596},{"testOnly",true},{"status",supported?"ready":"error"},{"code","preview"},{"selection",russian?"russian":supported?"english":"unknown"},{"message",supported?"Оба аудиобанка проверены. Другие звуки и русский текст сохраняются.":"Выбранная версия аудиобанков отличается. Файлы сохранены без изменений."},{"backup",null},{"canApply",supported},{"canRestore",russian},{"gameRunning",false}};string raw=new JavaScriptSerializer().Serialize(d);w.Apply(EngineerVoiceState.Parse(raw),raw);if(example=="diagnostics")w.ToggleDiagnostics();return w;
- }
- internal static string Arguments(string host,string action,string game,string result){if(action!="status"&&action!="verify"&&!Mutation(action))throw new ArgumentException("Неизвестная операция озвучки.");if(!Path.IsPathRooted(game)||game.IndexOf('"')>=0)throw new ArgumentException("Нужен полный путь к игре.");return "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+MaxVoiceWindow.Quote(host)+" -Action "+action+" -GamePath "+MaxVoiceWindow.Quote(Path.GetFullPath(game))+" -ResultPath "+MaxVoiceWindow.Quote(result);}
+    private readonly string game;
+    private readonly bool preview;
+    private readonly Label stateTitle, description, backup, progressText;
+    private readonly Button apply, refresh, restore, diagnostics, close;
+    private readonly TextBox report;
+    private readonly Panel content, bar, fill;
+    private EngineerBankStatus state;
+    private bool busy, diagnosticsOpen, installOnOpen;
+    private CancellationTokenSource transfer;
 
- sealed class RuntimeLease:IDisposable {
-  readonly List<FileStream> streams=new List<FileStream>();
-  static readonly string[,] Pins=new string[,] {
-   {"audio/engineer/EngineerNefs.cs","df90ac59993611d2143225f914d2a8674df22a64b695ab18e9f1321908b4ee73"},
-   {"audio/engineer/EngineerVoice.ps1","4a424cc092ff26c893dc2d24a0a8eedad90ea3ec2dc48bb21be379c43515bda1"},
-   {"audio/engineer/EngineerVoiceHost.ps1","64b277072eadfae124050e4d8be21d3ca74b1cf1a90751bb62597c138bfb3b03"},
-   {"audio/engineer/payload/engineer-voices.json","542e5747041528f06fe42a06e025b502ceb3369747c357bc7dfccc0151b65e83"},
-   {"audio/engineer/payload/engineer-voices.bin","63258512143ae981dc9a8cea2f689ddee41593013ea18586edfafc58c322258b"}
-  };
-  public RuntimeLease(string home){try{
-   for(int n=0;n<Pins.GetLength(0);n++){
-    string path=Path.GetFullPath(Path.Combine(home,Pins[n,0].Replace('/',Path.DirectorySeparatorChar))),cursor=path;
-    if(!path.StartsWith(Path.GetFullPath(home).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Путь аудиомодуля вышел из папки лаунчера.");
-    while(!String.IsNullOrEmpty(cursor)){if((File.Exists(cursor)||Directory.Exists(cursor))&&(File.GetAttributes(cursor)&FileAttributes.ReparsePoint)!=0)throw new IOException("Аудиомодуль расположен по ссылке.");cursor=Path.GetDirectoryName(cursor);}
-    var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);streams.Add(stream);
-    if(stream.Length<=0||stream.Length>67108864)throw new IOException("Размер файла аудиомодуля не прошёл проверку.");
-    string hash;using(var h=System.Security.Cryptography.SHA256.Create())hash=BitConverter.ToString(h.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
-    if(hash!=Pins[n,1])throw new IOException("Файл аудиомодуля изменён. Переоткройте исходный EXE лаунчера: "+Path.GetFileName(path));stream.Position=0;
-   }
-  }catch{Dispose();throw;}}
-  public void Dispose(){foreach(var s in streams)s.Dispose();streams.Clear();}
- }
+    public string LastReport { get { return report.Text; } }
 
- static string Execute(string home,string action,string game){
-  string owned=null,raw=null;RuntimeLease lease=null;int code=-1;
-  string operation=SupportDiagnostics.Begin("engineer_voice",action,game);
-  try{
-   SupportDiagnostics.Stage(operation,"runtime-validation","Проверка файлов модуля перед запуском.");
-   lease=new RuntimeLease(home);
-   string host=Path.Combine(home,"audio","engineer","EngineerVoiceHost.ps1");if(!File.Exists(host)||(File.GetAttributes(host)&FileAttributes.ReparsePoint)!=0)throw new IOException("Модуль озвучки отсутствует. Переоткройте исходный EXE лаунчера.");
-   SupportDiagnostics.Stage(operation,"temporary-result","Подготовка отдельного файла результата.");
-   string temp=Path.GetFullPath(Path.GetTempPath());if((File.GetAttributes(temp)&FileAttributes.ReparsePoint)!=0)throw new IOException("Временная папка является ссылкой.");
-   owned=Path.Combine(temp,"F1RU-EngineerVoice-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(owned);
-   string result=Path.Combine(owned,"result.json"),ps=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),Environment.Is64BitOperatingSystem&&!Environment.Is64BitProcess?"Sysnative":"System32","WindowsPowerShell","v1.0","powershell.exe");
-   var start=new ProcessStartInfo(ps,Arguments(host,action,game,result)){UseShellExecute=Mutation(action),CreateNoWindow=!Mutation(action),WindowStyle=ProcessWindowStyle.Hidden};if(Mutation(action))start.Verb="runas";
-   SupportDiagnostics.Stage(operation,"host-launch",Mutation(action)?"Запуск с подтверждением Windows.":"Запуск проверки без повышения прав.");
-   using(var process=Process.Start(start)){if(process==null)throw new IOException("Windows не вернула процесс настройки.");SupportDiagnostics.Stage(operation,"host-wait","Модуль запущен; ожидается завершение.");process.WaitForExit();code=process.ExitCode;}
-   SupportDiagnostics.Stage(operation,"result-validation","Код завершения модуля: "+code);
-   if(!File.Exists(result)||(File.GetAttributes(result)&FileAttributes.ReparsePoint)!=0||new FileInfo(result).Length>262144)throw new IOException("Аудиомодуль не записал проверяемый результат. Код: "+code);
-   raw=File.ReadAllText(result,Encoding.UTF8);EngineerVoiceState.Parse(raw);if(code!=0&&code!=1&&code!=2)throw new IOException("Неожиданный код аудиомодуля: "+code);
-   SupportDiagnostics.End(operation,code,raw,null);return raw;
-  }catch(Exception ex){SupportDiagnostics.End(operation,code,raw,ex);throw;}
-  finally{if(lease!=null)lease.Dispose();if(owned!=null)Cleanup(owned);}
- }
- internal static void Cleanup(string path){try{string parent=Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar),full=Path.GetFullPath(path),name=Path.GetFileName(full);const string prefix="F1RU-EngineerVoice-";Guid id;if(!String.Equals(Path.GetDirectoryName(full),parent,StringComparison.OrdinalIgnoreCase)||!name.StartsWith(prefix,StringComparison.Ordinal)||!Guid.TryParseExact(name.Substring(prefix.Length),"N",out id)||!Directory.Exists(full)||(File.GetAttributes(full)&FileAttributes.ReparsePoint)!=0)return;string result=Path.Combine(full,"result.json");if(File.Exists(result)&&(File.GetAttributes(result)&FileAttributes.ReparsePoint)==0)File.Delete(result);if(Directory.GetFileSystemEntries(full).Length==0)Directory.Delete(full);}catch(IOException){}catch(UnauthorizedAccessException){}}
- void Run(string action){if(busy||readOnly)return;busy=true;RefreshButtons();description.Text=Mutation(action)?"Подтвердите запрос Windows и дождитесь завершения. Игра автоматически не закрывается.":"Проверяем аудиобанки без изменения файлов…";ThreadPool.QueueUserWorkItem(delegate{string raw=null,error=null;EngineerVoiceState value=null;try{raw=Execute(home,action,game);value=EngineerVoiceState.Parse(raw);}catch(Win32Exception ex){error=ex.NativeErrorCode==1223?"Запрос Windows отменён; файлы не изменены.":ex.Message;}catch(Exception ex){error=ex.Message;}if(!IsDisposed)try{BeginInvoke((Action)delegate{busy=false;if(value!=null)Apply(value,raw);else{state=null;stateTitle.Text="Проверка не завершена";description.Text=error;report.Text=error;RefreshButtons();}});}catch(InvalidOperationException){}});}
- public static int SelfTest(string home,string result){int checks=0;try{Action<bool,string>test=(ok,label)=>{if(!ok)throw new Exception(label);checks++;};test(!Mutation("status")&&!Mutation("verify"),"read-only actions");test(Mutation("russian")&&Mutation("english")&&Mutation("restore"),"explicit mutation actions");var ready="{\"schema\":1,\"engineerSlots\":1596,\"testOnly\":true,\"status\":\"ready\",\"code\":\"verified\",\"selection\":\"english\",\"message\":\"test\",\"backup\":null,\"canApply\":true,\"canRestore\":false,\"gameRunning\":false}";var s=EngineerVoiceState.Parse(ready);test(MayApply(s)&&!MayRestore(s),"English state");test(!MayApply(null)&&!MayRestore(null),"unknown fails closed");var running=EngineerVoiceState.Parse(ready.Replace("\"gameRunning\":false","\"gameRunning\":true"));test(!MayApply(running)&&!MayRestore(running),"game running gates");bool bad=false;try{EngineerVoiceState.Parse(ready.Replace("1596","1595"));}catch(InvalidDataException){bad=true;}test(bad,"wrong package count rejected");bad=false;try{EngineerVoiceState.Parse(ready.Replace("english","other"));}catch(InvalidDataException){bad=true;}test(bad,"unknown choice rejected");bad=false;try{EngineerVoiceState.Parse(ready.Replace("\"status\":\"ready\"","\"status\":\"error\""));}catch(InvalidDataException){bad=true;}test(bad,"error cannot grant mutation");bad=false;try{Arguments("host","execute",Path.GetFullPath(home),"result");}catch(ArgumentException){bad=true;}test(bad,"unknown action rejected");test(Arguments("a b","status",Path.GetFullPath(home),"x").Contains("-Action status"),"host arguments");
-  using(var w=new EngineerVoiceWindow(Path.GetFullPath(home),Path.GetFullPath(home),true)){w.Apply(s,ready);test(w.choice.Items.Count==2&&w.choice.SelectedIndex==0,"two languages");test(!w.apply.Enabled&&!w.restore.Enabled&&!w.refresh.Enabled,"self-test host isolation");test(w.LastReport==ready,"report retained");test(!w.Confirm("test","test"),"self-test never grants mutation");test(w.close.Enabled,"can close");test(w.CancelButton==w.close,"Escape target");w.ToggleDiagnostics();test(w.diagnosticsOpen&&w.report.Parent==w.body&&w.body.AutoScrollMinSize.Height>=w.report.Bottom,"diagnostics scroll");w.ToggleDiagnostics();test(!w.diagnosticsOpen&&w.body.AutoScrollMinSize==Size.Empty,"diagnostics collapse");w.busy=true;w.RefreshButtons();test(!w.close.Enabled&&!w.back.Enabled&&!w.topClose.Enabled&&!w.choice.Enabled,"busy gates");var e=new FormClosingEventArgs(CloseReason.UserClosing,false);w.OnFormClosing(e);test(e.Cancel,"busy close veto");test(w.BackColor==Bg&&w.Font.SizeInPoints==10.5f,"theme and typography");}
-  using(var w=CreatePreview(home,"supported")){test(w.readOnly&&w.preview&&!w.apply.Enabled,"matching choice initially no-op");w.choice.SelectedIndex=1;test(w.apply.Enabled,"Russian selectable in preview");string old=w.LastReport;w.Run("russian");test(w.LastReport==old&&!w.busy,"preview never invokes backend");}
-  using(var w=CreatePreview(home,"installed")){test(w.choice.SelectedIndex==1&&w.restore.Enabled,"Russian actual state");test(!w.apply.Enabled&&w.apply.Text=="Уже установлено","installed Russian explains no-op");test(w.description.Text.Contains("Повторное применение не требуется"),"installed no-op explanation");w.choice.SelectedIndex=0;test(w.apply.Enabled,"original selectable over existing Russian");test(w.apply.Text=="Применить выбор","different selection actionable label");w.choice.SelectedIndex=1;test(!w.apply.Enabled&&w.apply.Text=="Уже установлено","returning to installed selection remains no-op");w.Apply(running,ready);test(!w.apply.Enabled&&w.apply.Text=="Закройте игру","real game explains gate");w.choice.SelectedIndex=1;test(!w.apply.Enabled&&w.description.Text.Contains("Проверить состояние"),"real game blocks changed selection too");}
-  using(var w=CreatePreview(home,"unsupported")){test(!w.apply.Enabled&&!w.restore.Enabled,"unsupported fails closed");}
-  foreach(string f in new[]{"EngineerNefs.cs","EngineerVoice.ps1","EngineerVoiceHost.ps1","payload/engineer-voices.json","payload/engineer-voices.bin"})test(File.Exists(Path.Combine(home,"audio","engineer",f)),"runtime file "+f);
-  using(var lease=new RuntimeLease(home)){
-   test(File.ReadAllBytes(Path.Combine(home,"audio","engineer","EngineerVoiceHost.ps1")).Length>0,"runtime lease permits child reads");
-   bool denied=false;try{using(var f=new FileStream(Path.Combine(home,"audio","engineer","EngineerVoiceHost.ps1"),FileMode.Open,FileAccess.Write,FileShare.ReadWrite)){} }catch(IOException){denied=true;}test(denied,"runtime lease denies concurrent script writes");
-  }
-  string isolated=Path.Combine(Path.GetTempPath(),"F1RU-EngineerLeaseTest-"+Guid.NewGuid().ToString("N"));
-  try{string sub=Path.Combine(isolated,"audio","engineer");Directory.CreateDirectory(sub);string core=Path.Combine(sub,"EngineerNefs.cs");File.WriteAllText(core,"tampered fixture source");bool denied=false;try{using(var lease=new RuntimeLease(isolated)){} }catch(IOException){denied=true;}test(denied,"runtime lease rejects tampered core before host execution");File.Delete(core);Directory.Delete(sub);Directory.Delete(Path.GetDirectoryName(sub));Directory.Delete(isolated);}finally{}
-  File.WriteAllText(result,"ENGINEER_VOICE_UI_PASS checks="+checks+" host_calls=0 game_writes=false registry_writes=false\n",Encoding.UTF8);return 0;
- }catch(Exception ex){File.WriteAllText(result,"ENGINEER_VOICE_UI_FAIL "+ex+"\n",Encoding.UTF8);return 1;}}
+    // Called only for the launcher's explicit "Скачать и установить" button.
+    // Merely opening the voice window must never initiate a transfer.
+    internal void RequestInstallOnOpen()
+    {
+        if (!preview && !Visible && !busy) installOnOpen = true;
+    }
+
+    public EngineerVoiceWindow(string packageHome, string gamePath) : this(packageHome, gamePath, false) { }
+
+    private EngineerVoiceWindow(string packageHome, string gamePath, bool previewOnly)
+    {
+        if (!Path.IsPathRooted(packageHome) || !Path.IsPathRooted(gamePath))
+            throw new ArgumentException("Укажите полные пути к лаунчеру и игре.");
+        game = Path.GetFullPath(gamePath);
+        preview = previewOnly;
+        Text = "Голос инженера";
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(620, 484);
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.CenterParent;
+        ShowInTaskbar = false;
+        KeyPreview = true;
+        DoubleBuffered = true;
+        BackColor = Paper;
+        ForeColor = Ink;
+        Font = new Font("Segoe UI", 10.5f);
+
+        Panel head = Block(this, 0, 0, 620, 108, Ink);
+        Block(head, 29, 25, 24, 3, Red);
+        Caption(head, "ОЗВУЧКА    /    F1 25", 61, 16, 264, 20, 9, true, Color.Gainsboro);
+        Caption(head, "Голос инженера", 25, 40, 400, 48, 22, true, Color.White);
+        Caption(head, "7 218", 421, 25, 151, 38, 19, true, Color.White).TextAlign = ContentAlignment.MiddleRight;
+        Caption(head, "реплик на русском", 391, 62, 181, 24, 10, false, Color.Gainsboro).TextAlign = ContentAlignment.MiddleRight;
+
+        content = Block(this, 1, 108, 618, 314, Paper);
+        Caption(content, "Русский инженер", 25, 18, 300, 32, 14, true, Ink);
+        Caption(content, "Два аудиобанка  /  " + Megabytes(EngineerBanks.PackBytes), 319, 21, 270, 26, 10, false, Grey)
+            .TextAlign = ContentAlignment.MiddleRight;
+        Caption(content, "В Steam или EA app выберите язык игры English. Перевод текста, голос Макса и остальные звуки останутся без изменений.",
+                26, 57, 564, 46, 10.5f, false, Grey);
+        Block(content, 29, 113, 560, 1, Line);
+        stateTitle = Caption(content, "Проверка аудиобанков", 26, 127, 560, 29, 12.5f, true, Ink);
+        description = Caption(content, "", 26, 162, 565, 64, 10.5f, false, Grey);
+        backup = Caption(content, "", 26, 227, 566, 24, 9.5f, false, Grey);
+        progressText = Caption(content, "", 26, 206, 562, 23, 10, true, Ink);
+        bar = Block(content, 29, 236, 560, 5, Line);
+        fill = Block(bar, 0, 0, 1, 5, Red);
+        progressText.Visible = bar.Visible = false;
+
+        apply = ActionButton(content, "Скачать и установить", 28, 259, 242, 43, true);
+        restore = ActionButton(content, "Вернуть из копии", 280, 259, 175, 43, false);
+        refresh = ActionButton(content, "Проверить", 465, 259, 124, 43, false);
+
+        report = new TextBox {
+            Bounds = new Rectangle(29, 131, 562, 278), BackColor = Color.White, ForeColor = Ink,
+            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true,
+            BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 10), Visible = false,
+            AccessibleName = "Журнал проверки аудиобанков"
+        };
+        Controls.Add(report);
+        Block(this, 29, 427, 562, 1, Line);
+        diagnostics = ActionButton(this, "Журнал", 29, 437, 115, 36, false);
+        close = ActionButton(this, "Закрыть", 466, 437, 125, 36, false);
+        CancelButton = close;
+        apply.Click += delegate
+        {
+            if (transfer != null) { CancelTransfer(); return; }
+            if (preview || busy || !MayApply(state)) return;
+            if (Confirm("Закройте игру. Лаунчер сохранит текущие аудиобанки и установит русскую озвучку инженера. Если копии пакета нет в кэше, потребуется скачать " +
+                        Megabytes(EngineerBanks.PackBytes) + ". Продолжить?")) Run("install");
+        };
+        restore.Click += delegate
+        {
+            if (preview || busy || !MayRestore(state)) return;
+            if (Confirm("Вернуть оба аудиобанка из проверенной резервной копии? Это та версия, которая была до установки пакета. Подключение к сети не требуется."))
+                Run("restore");
+        };
+        refresh.Click += delegate { Run("status"); };
+        diagnostics.Click += delegate { ToggleDiagnostics(); };
+        close.Click += delegate { Close(); };
+        Shown += delegate
+        {
+            close.Focus();
+            string action = installOnOpen ? "install" : "status";
+            installOnOpen = false;
+            if (!preview) Run(action);
+        };
+        RefreshButtons();
+    }
+
+    private static string Megabytes(long bytes)
+    {
+        return (bytes / 1048576.0).ToString("0.0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU")) + " МБ";
+    }
+
+    private bool Confirm(string message)
+    {
+        return !preview && MessageBox.Show(this, message, Text, MessageBoxButtons.OKCancel,
+            MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) == DialogResult.OK;
+    }
+
+    private static Panel Block(Control p, int x, int y, int w, int h, Color color)
+    {
+        var panel = new Panel { Bounds = new Rectangle(x, y, w, h), BackColor = color };
+        p.Controls.Add(panel);
+        return panel;
+    }
+
+    private static Label Caption(Control p, string text, int x, int y, int w, int h, float size, bool bold, Color color)
+    {
+        var label = new Label {
+            Text = text, UseMnemonic = false, Bounds = new Rectangle(x, y, w, h), AutoEllipsis = true,
+            Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
+            ForeColor = color, BackColor = p.BackColor
+        };
+        p.Controls.Add(label);
+        return label;
+    }
+
+    private static Button ActionButton(Control p, string text, int x, int y, int w, int h, bool primary)
+    {
+        var b = new Button {
+            Text = text, Bounds = new Rectangle(x, y, w, h), UseVisualStyleBackColor = false,
+            FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, BackColor = primary ? Red : Color.White,
+            ForeColor = primary ? Color.White : Ink, Font = new Font("Segoe UI", 10, FontStyle.Bold)
+        };
+        b.FlatAppearance.BorderSize = primary ? 0 : 1;
+        b.FlatAppearance.BorderColor = Line;
+        b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(175, 18, 33) : Color.FromArgb(236, 237, 240);
+        b.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(152, 12, 24) : Line;
+        p.Controls.Add(b);
+        return b;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using (var pen = new Pen(Line))
+            e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+    }
+
+    private void ToggleDiagnostics()
+    {
+        if (busy) return;
+        diagnosticsOpen = !diagnosticsOpen;
+        content.Visible = !diagnosticsOpen;
+        report.Visible = diagnosticsOpen;
+        diagnostics.Text = diagnosticsOpen ? "Назад" : "Журнал";
+        if (diagnosticsOpen) { report.BringToFront(); report.Select(0, 0); report.ScrollToCaret(); }
+    }
+
+    internal static bool MayApply(EngineerBankStatus s)
+    {
+        return s != null && !s.GameRunning && !s.Installed && s.CanInstall;
+    }
+
+    internal static bool MayRestore(EngineerBankStatus s)
+    {
+        return s != null && !s.GameRunning && s.CanRestore;
+    }
+
+    private void RefreshButtons()
+    {
+        bool cancel = transfer != null;
+        bool running = state != null && state.GameRunning;
+        bool installed = state != null && state.Installed;
+        apply.Enabled = cancel ? !transfer.IsCancellationRequested : !busy && MayApply(state);
+        apply.Text = cancel ? (apply.Enabled ? "Отменить загрузку" : "Отмена…") :
+                     installed ? "Уже установлено" : running ? "Закройте игру" : "Скачать и установить";
+        apply.BackColor = apply.Enabled ? Red : Color.FromArgb(228, 229, 231);
+        apply.ForeColor = apply.Enabled ? Color.White : Grey;
+        restore.Enabled = !busy && MayRestore(state);
+        refresh.Enabled = diagnostics.Enabled = close.Enabled = !busy;
+        bar.Visible = progressText.Visible = cancel;
+        backup.Visible = !busy && !cancel;
+    }
+
+    private static string BackupInfo(EngineerBankStatus s)
+    {
+        if (s.GameRunning) return "Установка и возврат доступны только при закрытой игре.";
+        if (s.CanRestore) return "Резервная копия доступна. Для возврата интернет не нужен.";
+        if (s.Installed) return "Без резервной копии возврат через лаунчер недоступен.";
+        return s.CanInstall ? "Перед заменой лаунчер сохранит текущую озвучку." : "Файлы игры не изменены.";
+    }
+
+    private void Present(EngineerBankStatus s)
+    {
+        state = s;
+        stateTitle.ForeColor = s.Installed ? Green : s.CanInstall ? Ink : Red;
+        stateTitle.Text = s.Installed ? "Русский инженер установлен" :
+                          s.CanInstall ? "Озвучка готова к установке" : "Установка недоступна";
+        string detail = s.Message;
+        if (s.Installed && !s.CanRestore)
+            detail = "Пакет уже в игре. Повторная загрузка не нужна. Чтобы вернуться к штатной озвучке без копии, можно восстановить файлы игры в Steam или EA app. Это затронет и другие моды.";
+        else if (s.Installed)
+            detail = "Оба аудиобанка проверены. Повторно скачивать пакет не нужно.";
+        if (s.GameRunning)
+        {
+            stateTitle.Text = s.Installed ? "Русский инженер установлен" : "Игра запущена";
+            stateTitle.ForeColor = s.Installed ? Green : Ink;
+            detail = "Чтобы изменить озвучку, закройте F1 25 и нажмите «Проверить».";
+        }
+        description.Text = detail;
+        backup.Text = BackupInfo(s);
+    }
+
+    private void CancelTransfer()
+    {
+        if (transfer == null || transfer.IsCancellationRequested) return;
+        transfer.Cancel();
+        stateTitle.Text = "Отменяем загрузку…";
+        if (preview)
+        {
+            transfer.Dispose();
+            transfer = null;
+            busy = false;
+            Present(state);
+        }
+        RefreshButtons();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Escape)
+        {
+            e.Handled = e.SuppressKeyPress = true;
+            if (busy) CancelTransfer(); else if (diagnosticsOpen) ToggleDiagnostics(); else Close();
+            return;
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (busy) { CancelTransfer(); e.Cancel = true; return; }
+        base.OnFormClosing(e);
+    }
+
+    private static bool IsAdministrator()
+    {
+        using (var user = WindowsIdentity.GetCurrent())
+            return new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    private static string LocalGamePath(string root)
+    {
+        if (String.IsNullOrWhiteSpace(root) || root.Length < 4 || root[1] != ':' ||
+            !Char.IsLetter(root[0]) || (root[2] != '\\' && root[2] != '/') ||
+            root.IndexOf(':', 2) >= 0 || root.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            throw new ArgumentException("Нужен полный локальный путь к F1 25.");
+        string path = Path.GetFullPath(root).TrimEnd('\\', '/');
+        if (path.Length < 4 || !File.Exists(Path.Combine(path, "F1_25.exe")))
+            throw new DirectoryNotFoundException("В указанной папке не найден F1_25.exe.");
+        return path;
+    }
+
+    private static EngineerBankStatus Commit(string action, string root)
+    {
+        var status = EngineerBanks.Inspect(root);
+        if (action == "restore")
+        {
+            if (!MayRestore(status)) throw new InvalidOperationException("Возврат недоступен. Проверьте состояние игры и резервной копии.");
+            return EngineerBanks.Restore(root);
+        }
+        if (action != "install") throw new ArgumentException("Неизвестное действие.");
+        if (status.Installed) return status;
+        if (!MayApply(status)) throw new InvalidOperationException("Состояние игры изменилось. Закройте игру и повторите проверку.");
+        string archive = EngineerDownload.CachePath;
+        // This lease also guards the time between validation and reading ZIP members.
+        using (EngineerDownload.OpenVerified(archive, CancellationToken.None))
+            return EngineerBanks.Install(root, archive);
+    }
+
+    // The CLI can only perform a local, pinned bank operation. It never downloads.
+    internal static int RunElevated(string[] args)
+    {
+        if (args == null || args.Length != 3 || args[0] != "--engineer-commit" ||
+            (args[1] != "install" && args[1] != "restore")) return 2;
+        try
+        {
+            if (!IsAdministrator()) return 5;
+            var result = Commit(args[1], LocalGamePath(args[2]));
+            return result.Installed == (args[1] == "install") ? 0 : 3;
+        }
+        catch (UnauthorizedAccessException) { return 5; }
+        catch (FileNotFoundException) { return 6; }
+        catch (DirectoryNotFoundException) { return 6; }
+        catch (InvalidDataException) { return 7; }
+        catch (InvalidOperationException) { return 8; }
+        catch (IOException) { return 9; }
+        catch (Exception) { return 1; }
+    }
+
+    private static EngineerBankStatus CommitWithConsent(string action, string root, string operation)
+    {
+        string path = LocalGamePath(root);
+        try { return Commit(action, path); }
+        catch (UnauthorizedAccessException)
+        {
+            if (IsAdministrator()) throw;
+            // No elevation for status, networking or cache problems. If a prior
+            // attempt completed, or the game opened, do not repeat the write.
+            var current = EngineerBanks.Inspect(path);
+            if (action == "install")
+            {
+                if (current.Installed) return current;
+                if (!MayApply(current)) throw;
+                using (EngineerDownload.OpenVerified(EngineerDownload.CachePath, CancellationToken.None)) { }
+            }
+            else if (!MayRestore(current)) throw;
+        }
+
+        SupportDiagnostics.Stage(operation, "windows.consent", "Нет доступа на запись. Ожидается подтверждение Windows.");
+        var start = new ProcessStartInfo(Application.ExecutablePath,
+            "--engineer-commit " + action + " \"" + path + "\"") { UseShellExecute = true, Verb = "runas" };
+        using (var process = Process.Start(start))
+        {
+            if (process == null) throw new IOException("Windows не запустила установку.");
+            process.WaitForExit();
+            int code = process.ExitCode;
+            SupportDiagnostics.Stage(operation, "windows.result", "Код завершения: " + code);
+            switch (code)
+            {
+                case 0: break;
+                case 5: throw new UnauthorizedAccessException("Windows не разрешила изменить аудиобанки.");
+                case 6: throw new IOException("Файлы игры или кэш недоступны. Подтвердите запрос Windows из той же учётной записи.");
+                case 7: throw new InvalidDataException("Проверка архива или аудиобанков не пройдена.");
+                case 8: throw new InvalidOperationException("Состояние изменилось. Закройте игру и повторите проверку.");
+                case 9: throw new IOException("Не удалось записать аудиобанки. Проверьте место на диске и доступ к папке игры.");
+                default: throw new IOException("Windows не завершила операцию. Код: " + code + ".");
+            }
+        }
+        return EngineerBanks.Inspect(path);
+    }
+
+    private void UpdateProgress(CancellationTokenSource owner, string stage, long bytes)
+    {
+        if (owner != transfer || owner.IsCancellationRequested) return;
+        stateTitle.Text = stage == "download" ? "Загружаем озвучку" :
+                          stage == "corrupt" ? "Кэш повреждён" : "Проверяем архив";
+        description.Text = stage == "download" ? "Источник: GitHub Releases. Загрузку можно отменить." :
+                           stage == "corrupt" ? "Скачаем новую копию пакета." : "Сверяем размер и контрольную сумму SHA-256.";
+        int percent = (int)Math.Min(100L, Math.Round(bytes * 100.0 / EngineerBanks.PackBytes));
+        if (bytes < EngineerBanks.PackBytes && percent == 100) percent = 99;
+        progressText.Text = stage == "download" ? Megabytes(bytes) + " из " + Megabytes(EngineerBanks.PackBytes) +
+                                "    ·    " + percent + " %" : EngineerDownload.Archive;
+        fill.Width = Math.Max(1, bar.ClientSize.Width * percent / 100);
+    }
+
+    private async Task Acquire(string operation)
+    {
+        using (var active = new CancellationTokenSource())
+        {
+            transfer = active;
+            RefreshButtons();
+            UpdateProgress(active, "cache", 0);
+            try
+            {
+                bool hit = await Task.Run(delegate
+                {
+                    return EngineerDownload.Ensure(delegate(string stage, long bytes)
+                    {
+                        if (stage != "download" || bytes == 0)
+                            SupportDiagnostics.Stage(operation, "archive." + stage, "Пакет " + EngineerDownload.Archive);
+                        BeginInvoke((Action)delegate { UpdateProgress(active, stage, bytes); });
+                    }, active.Token);
+                });
+                active.Token.ThrowIfCancellationRequested();
+                SupportDiagnostics.Stage(operation, "archive.valid", hit ? "Кэш проверен." : "Загруженный пакет проверен.");
+            }
+            finally { transfer = null; RefreshButtons(); }
+        }
+    }
+
+    private static string SafeDetail(string text)
+    {
+        if (String.IsNullOrEmpty(text)) return "";
+        if (text.IndexOf("://", StringComparison.Ordinal) >= 0) return "Подробности сетевого ответа скрыты.";
+        return SupportDiagnostics.Redact(text);
+    }
+
+    private static string Describe(EngineerBankStatus s)
+    {
+        if (s == null) return "Состояние не определено.";
+        return SafeDetail(s.Message) + "\r\nУстановлено: " + s.Installed + "; доступна установка: " + s.CanInstall +
+               "; доступен возврат: " + s.CanRestore + "; игра запущена: " + s.GameRunning + ".";
+    }
+
+    private async void Run(string action)
+    {
+        if (busy || preview) return;
+        busy = true;
+        RefreshButtons();
+        stateTitle.Text = "Проверяем аудиобанки…";
+        stateTitle.ForeColor = Ink;
+        description.Text = "Сверяем файлы на диске. Игра и настройки не меняются.";
+        string operation = SupportDiagnostics.Begin("engineer_voice", action, game);
+        string step = "Проверка";
+        int code = 0;
+        string issue = "";
+        try
+        {
+            SupportDiagnostics.Stage(operation, "banks.inspect", "Проверка аудиобанков без записи.");
+            state = null;
+            state = await Task.Run(() => EngineerBanks.Inspect(game));
+            bool install = action == "install";
+            if (install && MayApply(state))
+            {
+                step = "Загрузка";
+                await Acquire(operation);
+            }
+            if ((install && MayApply(state)) || (action == "restore" && MayRestore(state)))
+            {
+                step = install ? "Установка" : "Восстановление";
+                stateTitle.Text = install ? "Устанавливаем озвучку…" : "Возвращаем аудиобанки…";
+                description.Text = "Не запускайте игру. Если Windows запросит разрешение на запись, подтвердите действие.";
+                SupportDiagnostics.Stage(operation, "banks." + action, step + " и контроль файлов.");
+                state = await Task.Run(() => CommitWithConsent(action, game, operation));
+                if (state.Installed != install)
+                    throw new InvalidDataException("Проверка после изменения аудиобанков не подтвердила результат.");
+            }
+            else if (action != "status" && !(install && state.Installed))
+            {
+                code = 3;
+                issue = "Действие недоступно. Повторите проверку.";
+            }
+            Present(state);
+            if (action == "restore" && !state.Installed && code == 0)
+            {
+                stateTitle.Text = "Предыдущая озвучка восстановлена";
+                stateTitle.ForeColor = Green;
+            }
+        }
+        catch (Exception e)
+        {
+            var native = e as Win32Exception;
+            bool consentCancelled = native != null && native.NativeErrorCode == 1223;
+            bool cancelled = e is OperationCanceledException || consentCancelled;
+            code = cancelled ? 1223 : native == null ? 1 : native.NativeErrorCode;
+            issue = consentCancelled ? "Запрос Windows отменён." :
+                    cancelled ? "Загрузка отменена. Озвучка в игре не менялась." : SafeDetail(e.Message);
+            if (!cancelled && step != "Загрузка") state = null;
+            stateTitle.ForeColor = cancelled ? Ink : Red;
+            stateTitle.Text = cancelled ? "Операция отменена" : step + ": ошибка";
+            description.Text = issue;
+            backup.Text = state == null ? "Проверьте папку игры и повторите проверку." : BackupInfo(state);
+        }
+        finally
+        {
+            string summary = "Голос инженера · 7 218 реплик\r\n" + DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss") +
+                "    /    " + step + "    /    Код: " + code + "\r\n\r\n" +
+                (issue.Length > 0 ? issue + "\r\n" : "") + Describe(state) +
+                "\r\n\r\nАрхив: " + EngineerDownload.Archive + "\r\nБайт: " + EngineerBanks.PackBytes +
+                "\r\nSHA-256: " + EngineerBanks.PackSha256;
+            report.Text = summary;
+            SupportDiagnostics.End(operation, code, summary, null);
+            busy = false;
+            RefreshButtons();
+        }
+    }
+
+    internal static EngineerVoiceWindow CreatePreview(string home, string example)
+    {
+        if (example != "supported" && example != "installed" && example != "english" &&
+            example != "unsupported" && example != "diagnostics" && example != "running" &&
+            example != "no-backup" && example != "downloading")
+            throw new ArgumentException("Неизвестное состояние предпросмотра.");
+        string path = Path.GetFullPath(home);
+        var w = new EngineerVoiceWindow(path, path, true);
+        bool installed = example == "installed" || example == "no-backup";
+        bool supported = example != "unsupported";
+        var s = new EngineerBankStatus
+        {
+            Installed = installed, CanInstall = supported && !installed,
+            CanRestore = example == "installed", GameRunning = example == "running",
+            Message = supported ? "Оба аудиобанка проверены. Можно установить русскую озвучку инженера." :
+                      "Версия аудиобанков не распознана. Сохраните отчёт через журнал лаунчера."
+        };
+        w.Present(s);
+        w.report.Text = "Предпросмотр · 7 218 реплик\r\n\r\n" + Describe(s);
+        w.RefreshButtons();
+        if (example == "diagnostics") w.ToggleDiagnostics();
+        if (example == "downloading")
+        {
+            w.busy = true;
+            w.transfer = new CancellationTokenSource();
+            w.UpdateProgress(w.transfer, "download", EngineerBanks.PackBytes * 3 / 5);
+            w.RefreshButtons();
+        }
+        return w;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && preview && transfer != null)
+        {
+            transfer.Dispose();
+            transfer = null;
+        }
+        base.Dispose(disposing);
+    }
+
+    public static int SelfTest(string home, string result)
+    {
+        int checks = 0;
+        try
+        {
+            Action<bool,string> test = delegate(bool ok, string name)
+            {
+                if (!ok) throw new InvalidOperationException(name);
+                checks++;
+            };
+            test(!MayApply(null) && !MayRestore(null), "unknown status blocked");
+            test(RunElevated(new[] { "--engineer-commit", "other", home }) == 2, "unknown action blocked");
+            test(RunElevated(new[] { "--engineer-commit", "install", home, "other.zip" }) == 2, "extra path blocked");
+            test(EngineerDownload.Allowed(new Uri(EngineerDownload.Source)), "fixed release URL");
+            test(!EngineerDownload.Allowed(new Uri("http://github.com/")), "HTTP blocked");
+            test(!EngineerDownload.Allowed(new Uri("https://github.com.example.org/")), "other hosts blocked");
+            test(!EngineerDownload.Allowed(new Uri("https://example.org@github.com/")), "user info blocked");
+            test(!SafeDetail("https://example.org/file?sig=value").Contains("value"), "URL redaction");
+            using (var w = new EngineerVoiceWindow(Path.GetFullPath(home), Path.GetFullPath(home)))
+            {
+                test(!w.installOnOpen, "normal open checks only");
+                w.RequestInstallOnOpen();
+                test(w.installOnOpen && !w.busy, "explicit quick action deferred until shown");
+            }
+            using (var w = CreatePreview(home, "supported"))
+            {
+                w.RequestInstallOnOpen();
+                test(!w.installOnOpen, "preview cannot queue download");
+                test(w.apply.Enabled && w.apply.Text == "Скачать и установить", "install action");
+                test(!w.restore.Enabled, "no unnecessary restore");
+                string before = w.LastReport;
+                w.Run("install");
+                test(w.LastReport == before && !w.busy, "preview does not run installer");
+                test(!w.Confirm("test"), "preview never confirms");
+                test(w.CancelButton == w.close, "Escape closes");
+                w.ToggleDiagnostics();
+                test(w.diagnosticsOpen && w.report.Text.Length != 0, "show log");
+                w.ToggleDiagnostics();
+                test(!w.diagnosticsOpen, "hide log");
+                w.busy = true;
+                w.RefreshButtons();
+                test(!w.apply.Enabled && !w.close.Enabled && !w.refresh.Enabled, "busy gates");
+                var closing = new FormClosingEventArgs(CloseReason.UserClosing, false);
+                w.OnFormClosing(closing);
+                test(closing.Cancel, "busy close veto");
+                w.busy = false;
+            }
+            using (var w = CreatePreview(home, "installed"))
+            {
+                test(!w.apply.Enabled && w.apply.Text == "Уже установлено", "no repeat download");
+                test(w.restore.Enabled, "local restore available");
+            }
+            using (var w = CreatePreview(home, "no-backup"))
+                test(!w.restore.Enabled && !w.apply.Enabled && w.backup.Text.Contains("Без резервной"), "no backup");
+            using (var w = CreatePreview(home, "unsupported"))
+                test(!w.apply.Enabled && !w.restore.Enabled, "unsupported");
+            using (var w = CreatePreview(home, "running"))
+                test(!w.apply.Enabled && w.apply.Text == "Закройте игру", "running");
+            using (var w = CreatePreview(home, "downloading"))
+            {
+                test(w.apply.Enabled && w.apply.Text == "Отменить загрузку", "can cancel");
+                w.CancelTransfer();
+                test(w.transfer == null && !w.busy && w.apply.Enabled, "cancelled preview resets controls");
+            }
+            File.WriteAllText(result, "ENGINEER_VOICE_UI_PASS checks=" + checks +
+                " host_calls=0 game_writes=false registry_writes=false\n", Encoding.UTF8);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            File.WriteAllText(result, "ENGINEER_VOICE_UI_FAIL " + SafeDetail(ex.Message) + "\n", Encoding.UTF8);
+            return 1;
+        }
+    }
 }

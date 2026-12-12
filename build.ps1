@@ -20,7 +20,25 @@ function Relative([string]$name){
 Need ([IO.File]::Exists($allow)) 'Missing explicit v0.33.2 package allowlist.'
 Need (-not [IO.Directory]::Exists($out)-and-not[IO.File]::Exists($exe)) 'Preserve existing outputs; build v0.33.2 in a fresh checkout.'
 $names=@([IO.File]::ReadAllLines($allow)|Where-Object{-not[string]::IsNullOrWhiteSpace($_)})
-Need ($names.Count-ge50-and$names.Count-le4096) 'Expected the reviewed base package plus explicit optional voice files.'
+Need ($names.Count-ge50-and$names.Count-le4096) 'Expected the reviewed Ink launcher package.'
+# The 7,218-clip ZIP is an optional download. Never ship legacy replacements,
+# loose audio banks, or a second copy of an archive in the launcher payload.
+$expectedSources=@(
+ 'Compatibility.cs','GameLocation.cs','GameTextProfiles.cs','LaunchContext.cs','Launcher.cs',
+ 'MaxVoiceUI.cs','SpeechUI.cs','TranslationVariants.cs','Updater.cs','StartupDiagnostics.cs',
+ 'EngineerVoiceUI.cs','EngineerBanks.cs','EngineerDownload.cs','InkHome.cs','InkMovie.cs',
+ 'SupportDiagnostics.cs','CatalogFeed.cs'
+)
+$inkMedia=@('assets/ink/first.jpg','assets/ink/live.mp4','assets/ink/brand.png','assets/ink/race-lettering.png')
+$sources=@($names|Where-Object{$_ -match '\.cs$'})
+Need ($sources.Count -eq $expectedSources.Count) 'Unexpected runtime C# source set.'
+foreach($required in ($expectedSources+$inkMedia)){
+ Need ($names -ccontains $required) ('Required Ink input not listed: '+$required)
+ Need ([IO.File]::Exists((Join-Path $r $required))) ('Missing Ink input: '+$required)
+}
+foreach($name in $names){
+ Need ($name -notmatch '(^|/)audio/engineer/|(^|/)(EngineerNefs\.cs|EngineerVoice(Host)?\.ps1|engineer-voices\.(bin|json))$|\.(nfs|wem|zip)$') ('Unexpected engineer payload: '+$name)
+}
 $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 [void][IO.Directory]::CreateDirectory($out)
 foreach($name in $names){
@@ -37,8 +55,6 @@ Need ($m.version-eq$version) 'Manifest launcher version differs from v0.33.2.'
 Need ($m.text_version-eq'0.15.6') 'Stable text version changed unexpectedly.'
 foreach($field in $m.payload.PSObject.Properties){Need ($field.Name-match'^[a-zA-Z0-9._-]+$') 'Invalid payload name.';Need ((Hash (Join-Path $out ('payload\'+$field.Name)))-ceq$field.Value) ('Payload hash differs: '+$field.Name)}
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$sources=@($names|Where-Object{$_-match'^[A-Za-z][A-Za-z0-9_]*\.cs$'})
-Need ($sources.Count-ge9-and$sources.Count-le16) 'Unexpected runtime C# source set.'
 $arguments=@('/nologo','/utf8output','/target:winexe','/platform:x64','/optimize+','/warn:4','/warnaserror+','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll',('/out:'+(Join-Path $out 'Launcher.exe')))+@($sources|ForEach-Object{Join-Path $out $_})
 $arguments+=('/resource:'+(Join-Path $r 'assets/font-choice.zip')+',F1RU.FontChoice.zip')
 & $csc @arguments

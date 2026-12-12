@@ -316,7 +316,9 @@ internal static class SupportDiagnostics {
  }
  internal static string BuildLabel(){return (string)RunningBuild()["label"];}
  static object PackageEvidence(string home){
-  return Section(delegate{string dir=LocalPath(home,true);var files=new List<object>();foreach(string name in new[]{"Launcher.exe","manifest.json","Engine.ps1","Compatibility.cs","CatalogFeed.cs","updates/catalog-seed.signed","audio/MaxVoiceHost.ps1","audio/MaxVoice.ps1","audio/engineer/EngineerVoiceHost.ps1","audio/engineer/EngineerVoice.ps1","audio/engineer/payload/engineer-voices.json","speech/SpeechHost.ps1"})files.Add(FileEvidence(Path.Combine(dir,name.Replace('/',Path.DirectorySeparatorChar)),true,167772160));var result=new Dictionary<string,object>{{"status","read"},{"directory",Redact(dir)},{"members",files}};
+  return Section(delegate{string dir=LocalPath(home,true);var files=new List<object>();foreach(string name in new[]{"Launcher.exe","manifest.json","Engine.ps1","Compatibility.cs","CatalogFeed.cs","updates/catalog-seed.signed","audio/MaxVoiceHost.ps1","audio/MaxVoice.ps1","speech/SpeechHost.ps1",
+    "EngineerVoiceUI.cs","EngineerBanks.cs","EngineerDownload.cs","InkHome.cs","InkMovie.cs",
+    "assets/ink/first.jpg","assets/ink/live.mp4","assets/ink/brand.png","assets/ink/race-lettering.png"})files.Add(FileEvidence(Path.Combine(dir,name.Replace('/',Path.DirectorySeparatorChar)),true,167772160));var result=new Dictionary<string,object>{{"status","read"},{"directory",Redact(dir)},{"members",files}};
    result["disk"]=DiskEvidence(dir);
    result["manifestVersions"]=Section(delegate{string path=LocalPath(Path.Combine(dir,"manifest.json"),true);if(new FileInfo(path).Length>1048576)throw new InvalidDataException("Manifest exceeds size limit.");var m=Json().DeserializeObject(File.ReadAllText(path,Utf8)) as Dictionary<string,object>;if(m==null)throw new InvalidDataException("Manifest shape invalid.");var versions=new Dictionary<string,object>();foreach(string key in new[]{"version","text_version"}){object v;if(m.TryGetValue(key,out v)&&v is string)versions[key]=Limit(Redact((string)v),80);}return versions;});return result;});
  }
