@@ -48,12 +48,26 @@ internal static class InkBanksTests {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern bool CreateHardLink(string link, string file, IntPtr reserved);
 
+    static void CleanResult() {
+        Expect(new[]{ Hash(Path.Combine(initial,Names[0])),Hash(Path.Combine(initial,Names[1])) });
+        Require(!Directory.Exists(Path.GetDirectoryName(state)),"backup directory left behind");
+        var s=EngineerBanks.Inspect(game);
+        Require(s.Original&&s.CanInstall&&!s.Installed&&!s.Cleanup&&!s.CanRestore,"not stock");
+    }
     static void RoundTrip(string dir) {
         Put(dir);
         original=Digests();
         EngineerBankStatus before=EngineerBanks.Inspect(game);
-        Require(before.CanInstall && !before.Installed && !before.CanRestore, before.Message);
         Expect(original);
+        if (!before.Original) {
+            Require(before.NeedsOriginal && !before.CanInstall && !before.CanRestore, "legacy must require stock");
+            Reject(delegate{EngineerBanks.Install(game,zip);},"no English backup");
+            Expect(original);
+            Reject(delegate{EngineerBanks.RestoreFrom(game,dir);},"Russian/alternate is not factory English");
+            Expect(original);
+            Require(EngineerBanks.RestoreFrom(game,initial).Original,"failed to import stock");
+            CleanResult();
+        }
         using (File.Open(zip, FileMode.Open, FileAccess.Read, FileShare.Read)) {
             EngineerBankStatus after=EngineerBanks.Install(game,zip);
             Require(after.Installed && after.CanRestore && !after.CanInstall, after.Message);
@@ -61,9 +75,9 @@ internal static class InkBanksTests {
         Require(EngineerBanks.Inspect(game).CanRestore, "missing backup");
         Require(EngineerBanks.Install(game, "missing.zip").Installed, "repeated install must preserve backup");
         EngineerBankStatus restored=EngineerBanks.Restore(game);
-        Require(!restored.Installed && !restored.CanRestore && restored.CanInstall, restored.Message);
-        Expect(original);
-        Console.WriteLine("PASS exact install / no-ZIP restore: " + before.Message);
+        Require(!restored.Installed && !restored.CanRestore && restored.CanInstall && restored.Original, restored.Message);
+        CleanResult();
+        Console.WriteLine("PASS clean English / install / reinstall guard / no-ZIP removal: " + Path.GetFileName(dir));
     }
 
     static void Main(string[] args) {
@@ -121,8 +135,12 @@ internal static class InkBanksTests {
         Expect(original);
         Require(EngineerBanks.Inspect(game).CanInstall, "failed automatic rollback");
         RoundTrip(initial);
+        original=Digests();
         EngineerBanks.Install(game,zip);
         string[] installed=Digests();
+        var usage=EngineerBanks.Inspect(game);
+        Require(usage.LiveBytes==170813194L&&usage.BackupBytes==91420562L,"disk use");
+        Console.WriteLine("PASS occupied: game="+usage.LiveBytes+" backups="+usage.BackupBytes);
         string applied=File.ReadAllText(state);
         Require(applied.EndsWith(" applied",StringComparison.Ordinal), "journal");
         File.Delete(state);
@@ -165,7 +183,68 @@ internal static class InkBanksTests {
         }
         for (int i=3;i<args.Length;++i) RoundTrip(Path.GetFullPath(args[i]));
         Require(File.ReadAllText(other)=="do not modify", "unrelated file changed");
-        Require(Directory.GetFiles(Path.GetDirectoryName(state),"*.tmp").Length==0, "temporary files left behind");
+        CleanResult();
+        EngineerBanks.Install(game,zip);
+        var russian=Digests();
+        using (File.OpenRead(FileAt(1))) {
+            Reject(delegate { EngineerBanks.Restore(game); }, "locked second bank during removal");
+        }
+        Expect(russian);
+        Require(EngineerBanks.Inspect(game).CanRestore,"retry disabled");
+        EngineerBanks.Restore(game);
+        CleanResult();
+        Console.WriteLine("PASS locked removal: rolled back both banks, retry OK");
+        EngineerBanks.Install(game,zip);
+        var marker=File.ReadAllText(state);
+        string clean=marker.Replace("original applied","ru21 english");
+        Require(clean!=marker,"marker");
+        File.WriteAllText(state,clean);
+        File.Copy(Path.Combine(initial,Names[0]),FileAt(0),true);
+        Require(EngineerBanks.Inspect(game).CanRestore,"interrupted delete");
+        EngineerBanks.Restore(game);
+        CleanResult();
+        Console.WriteLine("PASS interrupted delete");
+        EngineerBanks.Install(game,zip);
+        string journal=File.ReadAllText(state);
+        File.WriteAllText(state,journal.Replace("original applied","original install"));
+        File.Copy(Path.Combine(initial,Names[1]),FileAt(1),true);
+        Require(EngineerBanks.Inspect(game).Interrupted,"pending mixed pair");
+        Require(EngineerBanks.RecoverInterrupted(game),"crash rollback");
+        Require(!EngineerBanks.RecoverInterrupted(game),"automatic rollback idempotent");
+        Expect(original);
+        CleanResult();
+        Console.WriteLine("PASS interrupted install: rollback on restart, 2/2 hashes, idempotent");
+        EngineerBanks.Install(game,zip);
+        File.Copy(Path.Combine(initial,Names[0]),FileAt(0),true);
+        File.Copy(Path.Combine(initial,Names[1]),FileAt(1),true);
+        Require(EngineerBanks.Inspect(game).Cleanup,"cleanup flag");
+        EngineerBanks.Restore(game);
+        CleanResult();
+        Console.WriteLine("PASS interrupted cleanup");
+        Directory.CreateDirectory(Path.GetDirectoryName(state));
+        File.Copy(FileAt(0),Store(Guid.NewGuid().ToString("N")+".tmp"));
+        Require(EngineerBanks.Inspect(game).Cleanup,"orphaned copy missed");
+        EngineerBanks.Restore(game);
+        CleanResult();
+        Console.WriteLine("PASS orphaned copy cleanup");
+        if(args.Length>=4) {
+            // A legacy version is active, but the bound English pair survives.
+            EngineerBanks.Install(game,zip);
+            Put(Path.GetFullPath(args[args.Length-1]));
+            var old=EngineerBanks.Inspect(game);
+            Require(old.CanInstall && old.CanRestore && !old.Installed,"legacy update");
+            Require(EngineerBanks.Install(game,zip).Installed,"upgrade to 7218");
+            Require(Directory.GetFiles(Path.GetDirectoryName(state)).Length==3,"obsolete backups after upgrade");
+            EngineerBanks.Restore(game);
+            CleanResult();
+            Console.WriteLine("PASS old voice upgraded, English backup retained");
+        }
+        EngineerBanks.Install(game,zip);
+        File.WriteAllText(Store("user.txt"),"keep");
+        EngineerBanks.Restore(game);
+        Require(File.ReadAllText(Store("user.txt"))=="keep","foreign file");
+        Require(Directory.GetFiles(Path.GetDirectoryName(state)).Length==1, "extra file left behind");
+        Console.WriteLine("PASS foreign file untouched");
         Console.WriteLine("INK_BANKS_PASS pairs="+(args.Length-2)+" real_game_writes=0");
     }
 }

@@ -1,4 +1,4 @@
-// F1 25 · Ink Live. Only the home surface is custom painted. Commands are routed to
+// F1 25 · Ink Live. Home, radio and Pit Stop share one window. Commands are routed to
 // the existing native installer, profile checks, diagnostics and dialogs.
 using System;
 using System.Collections.Generic;
@@ -7,20 +7,18 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
-using System.Threading;
 using System.Windows.Forms;
 
 sealed partial class Launcher {
     InkHome ink;
-    Rectangle inkNormal;
-    bool inkMax;
     void OpenInk() {
         if (ink != null) return;
         header.Visible=footer.Visible=journal.Visible=help.Visible=false;
         ink=new InkHome(this);
         Controls.Add(ink); ink.BringToFront(); shade.BringToFront();
         shade.Anchor=AnchorStyles.Left | AnchorStyles.Top;
-        Text="Формула на русском  ·  Karsvein  ·  0.33.2-r6";
+        MaximizeBox=false;
+        Text="Формула на русском  ·  Karsvein  ·  0.33.2-r9.1  ·  Гараж";
         Activated+=delegate { ink.PlayIfVisible(); };
         VisibleChanged+=delegate { ink.PlayIfVisible(); };
         SizeChanged+=delegate { ArrangeInk(); };
@@ -40,59 +38,53 @@ sealed partial class Launcher {
             p.Location=new Point(Math.Max(0,(ClientSize.Width-p.Width)/2),Math.Max(0,(ClientSize.Height-p.Height)/2));
         ink.PlayIfVisible();
     }
-    void ToggleInkMax() {
-        if (ink==null||busy||overlayOpen) return;
-        if(inkMax) {inkMax=false;Bounds=inkNormal;}
-        else {inkNormal=Bounds;inkMax=true;Bounds=Screen.FromControl(this).WorkingArea;}
-        ArrangeInk();
-    }
     void RefreshInk() {
         if(ink==null || ink.IsDisposed)return;
         bool returning=!ink.Enabled&&!overlayOpen;
         ink.Enabled=!overlayOpen;
-        if(returning&&ink.tab==1)ink.Probe();
-        if(!overlayOpen) {AcceptButton=null;if(!ink.Focused&&Visible&&ContainsFocus)ink.Focus();}
+        if(ink.PitOpen)ink.SyncPit();
+        if(returning&&ink.tab==1&&!ink.GarageOpen)ink.ResumeRadio();
+        if(returning)ink.RefreshBoardData();
+        if(!overlayOpen) {AcceptButton=null;if(!ink.ContainsFocus&&Visible&&ContainsFocus)ink.Focus();}
         ink.PlayIfVisible();ink.Invalidate();
     }
-    void InkVoice(bool installNow, bool max) {
+    void InkMaxVoice() {
         if(busy||testing)return;
         string game=path.Text.Trim();
         if(String.IsNullOrWhiteSpace(game)||!Directory.Exists(game)){ShowPage("settings");return;}
-        ink.Hold=true; ink.PlayIfVisible();
         try {
-            if(max) {
-                using(var w=new MaxVoiceWindow(home,game)){
-                    w.ShowDialog(this);
-                    if(!string.IsNullOrWhiteSpace(w.LastReport))logBox.Text=lastLog=w.LastReport;
-                }
-            } else {
-                using(var w=new EngineerVoiceWindow(home,game)){
-                    if(installNow)w.RequestInstallOnOpen();
-                    w.ShowDialog(this);
-                    if(!string.IsNullOrWhiteSpace(w.LastReport))logBox.Text=lastLog=w.LastReport;
-                }
+            using(var w=new MaxVoiceWindow(home,game)){
+                w.ShowDialog(this);
+                if(!string.IsNullOrWhiteSpace(w.LastReport))logBox.Text=lastLog=w.LastReport;
             }
         }catch(Exception ex){
             RecordUiFailure("ink.voice",ex);
             lastLog=logBox.Text=StartupDiagnostics.Message(ex);
             SetStatus("Не удалось открыть озвучку",lastLog,accent); ShowPage("error");
-        }finally{ink.Hold=false;ink.Probe();RefreshInk();}
+        }finally{RefreshInk();}
+    }
+    // Even the explicit offline preview uses the real launcher frame and tab.
+    internal void PreviewRadio(string example) {
+        if(!testing)throw new InvalidOperationException();
+        path.Text=home;
+        OpenInk();
+        ink.Example=example;
+        Shown+=delegate {ShowPage("install");ink.PickTab(1);};
     }
 
-    sealed class InkHome:Control {
+    sealed partial class InkHome:Control {
         readonly Launcher app;
         readonly Image paper,brush,brand;
         readonly ToolTip tip = new ToolTip {InitialDelay=480, ReshowDelay=130,AutoPopDelay=7500};
         InkMovie movie;
         bool paused,light,hidden,keyboard;
-        public bool Hold;
-        string platform,hot="",key="",press="",error="";
-        int generation,title=1;
+        string platform,hot="",key="",press="";
         internal int tab;
-        EngineerBankStatus sound;
-        bool checking;
+        internal string Example="supported";
+        EngineerVoicePanel radio;
+        internal bool CanClose(){return radio==null||radio.CanLeave();}
+        bool Locked {get{return radio!=null&&(radio.OperationActive||radio.Asking);}}
         readonly string prefs;
-        ContextMenuStrip menu;
         readonly List<Target> hits=new List<Target>();
         sealed class Target {public RectangleF Box; public string Id,Name;}
         static readonly Color Red=Color.FromArgb(230,9,20),Onyx=Color.FromArgb(16,17,21);
@@ -116,24 +108,36 @@ sealed partial class Launcher {
             if(!app.testing)try{
                 if(File.Exists(prefs)&&new FileInfo(prefs).Length<32){
                     string x=File.ReadAllText(prefs).Trim();
-                    if(x.Length==3&&x[0]>='1'&&x[0]<='3'){
-                        title=x[0]-'0'; light=x[1]=='L';paused=x[2]=='P';
+                    if(x.Length==4&&x[0]=='G'){
+                        soundOn=x[3]!='0';x=x.Substring(1,2);
+                    }
+                    if(x.Length==3){
+                        if(x[0]=='!'||x[0]=='+')soundOn=x[0]=='+';
+                        x=x.Substring(1); // r8 also ignores this prefix
+                    }
+                    if(x.Length==2 && (x[0]=='L'||x[0]=='D') && (x[1]=='P'||x[1]=='M')){
+                        light=x[0]=='L';paused=x[1]=='P';
                     }
                 }
             }catch(IOException){}catch(UnauthorizedAccessException){}
             platform=app.testing?"Steam":app.ClientName;
-            if(!app.testing)movie=new InkMovie(Path.Combine(media,"live.mp4"),delegate{if(!IsDisposed&&Visible&&!Hold&&!app.overlayOpen)Invalidate();});
+            if(!app.testing)movie=new InkMovie(Path.Combine(media,"live.mp4"),delegate{if(!IsDisposed&&Visible&&!PitOpen&&!GarageOpen&&tab!=1&&!app.overlayOpen)Invalidate();});
+            boardTimer.Tick+=BoardTick;
+            garageClock.Tick+=MotionTick;
             MouseDown+=Down;MouseUp+=Up;MouseMove+=MoveOver;
-            MouseLeave+=delegate{hot="";tip.SetToolTip(this,null);Invalidate();};
-            MouseDoubleClick+=delegate(object s, MouseEventArgs e){ if(!hidden&&At(e.Location)==null&&e.Button==MouseButtons.Left)app.ToggleInkMax();};
+            MouseLeave+=delegate{mouseX=mouseY=0;hot="";tip.SetToolTip(this,null);Invalidate();};
         }
         public void PlayIfVisible(){
-            if(movie!=null)movie.Play(!paused&&!Hold&&!app.overlayOpen&&Visible&&app.Visible&&app.WindowState!=FormWindowState.Minimized);
+            if(pit!=null)pit.SyncMotion();
+            SyncGarageMotion();
+            if(movie!=null)movie.Play(!PitOpen&&!GarageOpen&&!paused&&tab!=1&&!app.overlayOpen&&Visible&&app.Visible&&app.WindowState!=FormWindowState.Minimized);
         }
         protected override void Dispose(bool disposing){
             if(disposing){
+                CloseMotion();
                 if(movie!=null){movie.Dispose();movie=null;}
-                if(menu!=null)menu.Dispose();
+                inkSweep.Stop();inkSweep.Dispose();
+                boardTimer.Dispose();
                 tip.Dispose();paper.Dispose();brush.Dispose();brand.Dispose();
             }
             base.Dispose(disposing);
@@ -142,82 +146,134 @@ sealed partial class Launcher {
             if(app.testing)return;
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(prefs));
-                File.WriteAllText(prefs,title.ToString()+(light?"L":"D")+(paused?"P":"M"));
+                File.WriteAllText(prefs,(soundOn?"+":"!")+(light?"L":"D")+(paused?"P":"M"));
             } catch(Exception ex){app.RecordUiFailure("ink.appearance",ex);}
         }
+        protected override CreateParams CreateParams {
+            get {var cp=base.CreateParams;cp.Style|=0x02000000;return cp;} // WS_CLIPCHILDREN
+        }
+        protected override void OnResize(EventArgs e){
+            base.OnResize(e);
+            FinishCut();ArrangeRadio();ArrangePit();ArrangeEditor();
+        }
+        void ArrangeRadio(){
+            if(radio==null||Factor<=0)return;
+            int x=(int)Math.Round(LeftPad),y=(int)Math.Round(TopPad+56*Factor);
+            radio.Bounds=Rectangle.FromLTRB(x,y,Width-x,Height-(int)Math.Round(TopPad));
+        }
         public void LocationChangedByUser(){
-            generation++;sound=null;checking=false;error="";platform=app.ClientName;
-            if(tab==1&&!app.overlayOpen)Probe();Invalidate();
+            platform=app.ClientName;
+            RefreshBoardData();
+            if(tab==1&&!GarageOpen&&!app.overlayOpen&&!Locked)ResumeRadio();
+            Invalidate();
         }
-        public void Probe(){
-            int id=++generation; string root=app.path.Text.Trim();
-            sound=null;error="";checking=false;
-            if(app.testing){sound=new EngineerBankStatus{CanInstall=true,Message="Дополнительный пакет"};Invalidate();return;}
-            if(String.IsNullOrEmpty(root)){error="Выберите папку игры";Invalidate();return;}
-            checking=true;Invalidate();
-            ThreadPool.QueueUserWorkItem(delegate{
-                EngineerBankStatus status=null;Exception issue=null;
-                try{status=EngineerBanks.Inspect(root);}
-                catch(Exception ex){issue=ex;}
-                try{
-                    if(!IsDisposed&&IsHandleCreated)BeginInvoke((Action)delegate{
-                        if(IsDisposed||id!=generation||root!=app.path.Text.Trim())return;
-                        checking=false;error=issue==null?"":"Проверить файлы";sound=status;Invalidate();
-                        if(issue!=null)app.RecordUiFailure("ink.voice.status",issue);
-                    });
-                }catch(InvalidOperationException){}
-            });
+        void ForgetRadio(){
+            if(radio==null)return;
+            var previous=radio;radio=null;
+            previous.Visible=false;
+            Controls.Remove(previous);previous.Dispose();
         }
-        void PickTab(int n){
-            tab=n;keyboard=false;hot=key=press="";
-            if(n==1)Probe();Invalidate();
+        bool EnsureRadio(){
+            string dir=app.path.Text.Trim();
+            if(!app.testing&&(dir.Length==0||!Directory.Exists(dir))){
+                ForgetRadio();tab=0;PlayIfVisible();
+                app.ShowPage("settings");
+                app.settingsPathError.Text="Сначала выберите папку установленной F1 25.";
+                app.settingsPathError.Visible=true;
+                return false;
+            }
+            if(radio!=null&&!app.testing&&!String.Equals(radio.DirectoryName,dir,StringComparison.OrdinalIgnoreCase))
+                ForgetRadio();
+            bool existing=radio!=null;
+            if(!existing){
+                radio=app.testing?EngineerVoicePanel.CreatePreview(app.home,Example):new EngineerVoicePanel(app.home,dir);
+                radio.Visible=false;
+                radio.OpenMax=app.InkMaxVoice;
+                radio.Feedback=Sound;
+                radio.ConnectChecks(delegate{OpenGarage("clinic");});
+                radio.OpenCommands=delegate{app.ShowPage("voice");};
+                radio.ReportReady=delegate(string summary){
+                    if(!app.IsDisposed && !app.Disposing)app.logBox.Text=app.lastLog=summary;
+                };
+                ArrangeRadio();
+                Controls.Add(radio);
+            }
+            radio.FreezeAnimations(paused);
+            radio.Visible=true;
+            if(existing)radio.Recheck();
+            return true;
         }
-        bool CanDownload {get{return sound!=null&&sound.CanInstall&&!sound.Installed&&!sound.GameRunning;}}
+        public void ResumeRadio(){
+            if(tab!=1||GarageOpen||app.overlayOpen)return;
+            try {EnsureRadio();}
+            catch(Exception ex){
+                ForgetRadio();tab=0;
+                app.RecordUiFailure("ink.radio",ex);
+                app.lastLog=app.logBox.Text=StartupDiagnostics.Message(ex);
+                app.SetStatus("Не удалось открыть озвучку",app.lastLog,app.accent);
+                app.ShowPage("error");
+            }
+            PlayIfVisible();Invalidate();
+        }
+        internal void PickTab(int n){
+            if(PitOpen||app.busy||app.overlayOpen||n<0||n>2)return;
+            if(!GarageOpen&&tab==1 && n==1 && radio!=null){radio.FocusFirst();return;}
+            if(n==2){app.ShowPage("care");return;}
+            if(tab==1 && radio!=null && !radio.CanLeave())return;
+            if(GarageOpen||n!=tab||BoardVisible)StartCut();
+            if(GarageOpen)CloseGarage();
+            if(BoardVisible)DismissBoard(n==0);
+            tab=n;hidden=keyboard=false;hot=key=press="";
+            hits.Clear();tip.SetToolTip(this,null);Cursor=Cursors.Default;
+            PlayIfVisible();
+            if(n==1)ResumeRadio();
+            else if(radio!=null){radio.Visible=false;Focus();}
+            Invalidate();
+        }
         void Activate(string id){
+            if(PitOpen && id!="min"){
+                if(app.busy)return;
+                if(id=="translation"||id=="voice"||id=="status"||id=="options"||id=="menu")app.ShowPage("install");
+                else if(id!="close")return;
+            }
+            if((id=="options"||id=="menu")&&(app.busy||app.overlayOpen||Locked))return;
+            if(tab==1&&id=="hide")return;
+            if(id=="sound"){SetVolume(!soundOn);return;}
+            if(id!="garage.sound"&&id!="min"&&id!="close"&&id!="show")
+                Sound(id=="voice"||id=="translation"||id=="status"||id=="garage.clinic"||id=="board.compare"?1:0);
+            if(id.StartsWith("garage.",StringComparison.Ordinal)){GarageCommand(id.Substring(7));return;}
             if(hidden){hidden=false;Invalidate();return;}
-            if(id=="pause"){paused=!paused;PlayIfVisible();Save();}
+            if(id.StartsWith("board.",StringComparison.Ordinal)){BoardCommand(id);return;}
+            if(id=="pause")SetAnimation(paused);
             else if(id=="min")app.WindowState=FormWindowState.Minimized;
             else if(id=="close")app.Close();
             else if(id=="hide")hidden=true;
-            else if(id=="full")app.ToggleInkMax();
-            else if(id=="options")Options();
+            else if(id=="options")OpenSettings();
+            else if(id=="menu")ToggleMenu();
             else if(id=="translation")PickTab(0);
             else if(id=="voice")PickTab(1);
+            else if(id=="notice.close")DismissVersion();
+            else if(id=="notice"){DismissVersion();PickTab(2);}
             else if(id=="status")PickTab(2);
             else if(!app.busy){
-                if(id=="path"||id=="names")app.ShowPage("settings");
+                if(id=="path"||id=="names")OpenSettings();
                 else if(id=="browse")app.BrowseFolder();
                 else if(id=="ru"||id=="orig"){if(app.translation.Enabled)app.translation.SelectedIndex=id=="ru"?0:1;}
                 else if(id=="run")app.PrimaryAction();
-                else if(id=="engineer"||id=="summary")app.InkVoice(false,false);
-                else if(id=="max")app.InkVoice(false,true);
-                else if(id=="download"&&!checking)app.InkVoice(CanDownload,false);
-                else if(id=="voices")app.ShowPage("voice");
-                else if(id=="state")app.ShowPage("care");
-                else if(id=="care"||id=="log"||id=="updates")app.ShowPage(id);
             }
             Invalidate();
         }
-        void Options(){
-            if(menu!=null)menu.Dispose();
-            menu=new ContextMenuStrip {Font=app.Font,BackColor=Theme.Surface,ForeColor=Theme.Ink,Renderer=new DarkMenuRenderer(),ShowImageMargin=false,Padding=new Padding(5)};
-            AddChoice("Параметры игры",delegate{app.ShowPage("settings");});
-            AddChoice("Озвучка и голосовые команды",delegate{app.ShowPage("voice");});
-            AddChoice("Состояние игры и шрифты",delegate{app.ShowPage("care");});
-            AddChoice("Журнал и отчёт",delegate{app.ShowPage("log");});
-            AddChoice("Обновления",delegate{app.ShowPage("updates");});
-            AddChoice("Вернуть оригинал",delegate{app.ShowPage("restore");});
-            menu.Items.Add(new ToolStripSeparator());
-            AddChoice(light?"Тёмные панели":"Светлые панели",delegate{light=!light;Save();Invalidate();});
-            string[] variants={"Формула на русском","Русская версия","Боксы, приём!"};
-            for(int i=1;i<=3;i++){int j=i;AddChoice((title==j?"✓  ":"     ")+j+"   "+variants[i-1],delegate{title=j;Save();Invalidate();});}
-            menu.Items.Add(new ToolStripSeparator());
-            AddChoice("Инструкция",delegate{app.ShowPage("help");});AddChoice("О проекте и контакты",delegate{app.ShowPage("about");});
-            menu.Show(this,new Point(Width-12,(int)(Height*56f/640)),ToolStripDropDownDirection.BelowLeft);
+        // The gear and Ctrl+, always mean the same thing. A second click
+        // must not close the form or discard the path being edited.
+        void OpenSettings(){
+            if(app.busy||app.overlayOpen||Locked)return;
+            if(garagePage=="settings"&&draftPath!=null){draftPath.Focus();return;}
+            app.ShowPage("settings");
         }
-        void AddChoice(string name, Action run){
-            var i=new ToolStripMenuItem(name){Padding=new Padding(11,5,11,5)};
-            i.Click+=delegate{if(!app.busy)run();};menu.Items.Add(i);
+        void ToggleMenu(){
+            if(Locked||app.busy||app.overlayOpen||PitOpen)return;
+            if(boardPage=="menu"||boardPage=="about")DismissBoard(true);
+            else ShowBoard("menu");
         }
         float Factor{get{return Math.Min(Width/960f,Height/640f);}}
         float LeftPad{get{return (Width-960*Factor)*.5f;}}
@@ -228,17 +284,30 @@ sealed partial class Launcher {
             for(int i=hits.Count-1;i>=0;i--)if(hits[i].Box.Contains(x,y))return hits[i];
             return null;
         }
+        static readonly RectangleF GearBox=new RectangleF(828,6,36,44);
+        static readonly RectangleF MenuBox=new RectangleF(650,6,65,44);
+        bool OverBlockedTool(Point point){
+            if(hidden||Factor<.01f||(!app.busy&&!Locked))return false;
+            var pt=new PointF((point.X-LeftPad)/Factor,(point.Y-TopPad)/Factor);
+            return GearBox.Contains(pt)||MenuBox.Contains(pt);
+        }
         void MoveOver(object sender,MouseEventArgs e){
-            Target z=At(e.Location);string next=z==null?"":z.Id;
+            GarageMouse(e);
+            Target z=At(e.Location);
+            bool blocked=OverBlockedTool(e.Location);
+            string next=blocked?"unavailable":z==null?"":z.Id;
             if(next==hot)return;
-            keyboard=false;hot=next;Cursor=z==null?Cursors.Default:Cursors.Hand;
-            tip.SetToolTip(this,z==null?null:z.Name);Invalidate();
+            keyboard=false;hot=next;Cursor=blocked?Cursors.No:z==null?Cursors.Default:Cursors.Hand;
+            string hint=app.busy?"Дождитесь завершения операции.":radio!=null&&radio.Asking?
+                "Сначала ответьте на запрос в разделе «Озвучка».":"Дождитесь завершения операции с озвучкой.";
+            tip.SetToolTip(this,blocked?hint:z==null?null:z.Name);Invalidate();
         }
         void Down(object sender,MouseEventArgs e){
-            if(e.Button==MouseButtons.Right&&!hidden){Options();return;}
+            if(OverBlockedTool(e.Location)){press="";return;}
+            if(e.Button==MouseButtons.Right&&!hidden){if(!PitOpen)ToggleMenu();return;}
             if(e.Button!=MouseButtons.Left)return;
             Focus();keyboard=false;var z=At(e.Location);press=z==null?"":z.Id;
-            if(z==null&&!hidden&&!app.inkMax)app.DragWindow(this,e);Invalidate();
+            if(z==null&&!hidden&&(!GarageOpen||e.Y<TopPad+56*Factor) && (!BoardVisible||e.Y<TopPad+351*Factor) && (tab!=1||e.Y<TopPad+56*Factor))app.DragWindow(this,e);Invalidate();
         }
         void Up(object sender,MouseEventArgs e){
             if(e.Button!=MouseButtons.Left)return;
@@ -246,15 +315,46 @@ sealed partial class Launcher {
             if(hidden)Activate("show");else if(z!=null&&p==z.Id)Activate(z.Id);
         }
         public bool Shortcut(Keys k){
-            if(app.overlayOpen||app.busy||(menu!=null&&menu.Visible))return false;
+            if(app.overlayOpen||app.busy)return false;
+            if(k==(Keys.Control|Keys.Oemcomma)&&!Locked){OpenSettings();return true;}
+            if(k==Keys.F10&&!Locked){
+                if(hidden){hidden=false;Invalidate();}
+                Activate("menu");return true;
+            }
+            if(PitOpen){
+                if(k==Keys.Escape){app.ShowPage("install");return true;}
+                if(k!=(Keys.Control|Keys.Tab)&&k!=(Keys.Control|Keys.Shift|Keys.Tab))return false;
+                app.ShowPage("install");
+            }
+            if(k==(Keys.Control|Keys.Tab)||k==(Keys.Control|Keys.Shift|Keys.Tab)){
+                PickTab((tab+((k&Keys.Shift)!=0?2:1))%3);return true;
+            }
+            if(k==Keys.F5&&!Locked){
+                if(!GarageOpen||garagePage!="settings"){
+                    if(garagePage!="clinic"||!checking){Sound(1);OpenGarage("clinic");}
+                    return true;
+                }
+            }
+            if(GarageOpen)return GarageKey(k);
+            if(tab==1){
+                if(k==Keys.Escape){if(radio==null||!radio.HandleEscape())PickTab(0);return true;}
+                if(radio!=null&&!radio.ContainsFocus&&(k==Keys.Tab||k==(Keys.Shift|Keys.Tab))){
+                    radio.FocusFirst();return true;
+                }
+                // Real controls handle Tab, Space, Enter and text selection themselves.
+                return false;
+            }
             if(hidden){if(k==Keys.H||k==Keys.Escape){Activate("show");return true;}return false;}
             switch(k){
-                case Keys.D1:case Keys.D2:case Keys.D3:title=(int)k-(int)Keys.D0;Save();Invalidate();return true;
                 case Keys.H:Activate("hide");return true;
                 case Keys.Space:Activate("pause");return true;
-                case Keys.F:case Keys.F11:Activate("full");return true;
-                case Keys.Escape:if(app.inkMax)Activate("full");else PickTab(0);return true;
-                case Keys.Enter:Activate(keyboard&&key!=""?key:(tab==0?"run":tab==1?"download":"care"));return true;
+                case Keys.Escape:
+                    if(boardPage=="about")ShowBoard("menu");else PickTab(0);
+                    return true;
+                case Keys.Enter:
+                    if(keyboard&&key!=""&&hits.Exists(delegate(Target t){return t.Id==key;}))Activate(key);
+                    else if(!BoardVisible&&!keyboard)Activate("run");
+                    return true;
                 case Keys.Tab:case Keys.Tab|Keys.Shift:
                     if(hits.Count==0)return true;
                     int pos=hits.FindIndex(delegate(Target t){return t.Id==key;});
@@ -295,12 +395,15 @@ sealed partial class Launcher {
                     Line(g,c,1.3f,0,6,3.5f,-2,7,6); Line(g,c,1.3f,1.4f,3,5.6f,3);break;
                 case "voice":for(int j=-2;j<=2;j++){int a=j==0?6:Math.Abs(j)==1?4:1; Line(g,c,1.25f,j*3,-a,j*3,a);}break;
                 case "status":g.DrawArc(p,-6,-6,12,12,148,244);Line(g,c,1.4f,0,1,3,-2);break;
+                case "sound":case "mute":
+                    Line(g,c,1.4f,-8,-2,-5,-2,-1,-6,-1,6,-5,2,-8,2,-8,-2);
+                    if(kind=="sound"){g.DrawArc(p,-3.5f,-3.7f,7.5f,7.5f,-52,104);g.DrawArc(p,-6.5f,-7,14,14,-43,86);}
+                    else{Line(g,c,1.4f,3,-2.5f,8,2.5f);Line(g,c,1.4f,8,-2.5f,3,2.5f);}break;
                 case "pause":Fill(g,c,-4,-5,2.4f,10);Fill(g,c,1.6f,-5,2.4f,10);break;
                 case "play":using(var b=new SolidBrush(c))g.FillPolygon(b,new Point[]{new Point(-4,-6),new Point(6,0),new Point(-4,6)});break;
                 case "hide":Line(g,c,1.35f,-6,-6,6,6);g.DrawArc(p,-6,-4,12,8,85,104);g.DrawArc(p,-6,-4,12,8,259,100);g.DrawArc(p,-2,-2,4,4,225,180);break;
                 case "options":for(int i=0;i<8;i++){Line(g,c,2,0,5,0,6);g.RotateTransform(45);}g.DrawEllipse(p,-4.8f,-4.8f,9.6f,9.6f);g.DrawEllipse(p,-1.6f,-1.6f,3.2f,3.2f);break;
                 case "min":Line(g,c,1.15f,-5,2,5,2);break;
-                case "full":for(int i=0;i<4;i++){Line(g,c,1.2f,-5,-2,-5,-5,-2,-5);g.RotateTransform(90);}break;
                 case "close":Line(g,c,1.35f,-4,-4,4,4);Line(g,c,1.35f,4,-4,-4,4);break;
                 case "folder":Line(g,c,1.3f,-7,6,-7,-5,-2,-5,0,-3,6,-3,6,-1);Line(g,c,1.3f,-7,6,-5,-1,7,-1,5,6,-7,6);break;
                 case "arrow":Line(g,c,2,-6,0,7,0);Line(g,c,2,0,-7,7,0,0,7);break;
@@ -324,45 +427,48 @@ sealed partial class Launcher {
             Label(g,"K A R S V E I N",Fg,159,15,122,26,12.5f,true,false,true);
             string[] nav={"translation","voice","status"},names={"Перевод","Озвучка","Статус"};
             for(int i=0;i<3;i++){
-                int x=322+108*i;string k=nav[i];bool chosen=tab==i;
+                int x=322+108*i;string k=nav[i];bool chosen=tab==i&&garagePage!="settings"&&(boardPage==""||boardPage=="care");
                 if(chosen||hot==k) {
                     using(var b=new SolidBrush(chosen?Active:Color.FromArgb(85,Edge)))g.FillPolygon(b,new Point[]{new Point(x+8,0),new Point(x+114,0),new Point(x+100,56),new Point(x-6,56)});
                     if(chosen)Fill(g,Red,x-6,54,106,2);
                 }
-                Icon(g,k,x+22,28,chosen?Red:Faint);Label(g,names[i],chosen?Fg:Faint,x+35,10,77,35,14,true);
-                Hit(k,names[i],x,0,106,56);
+                Color inactive=app.busy?Color.FromArgb(114,Faint):Faint;
+                Icon(g,k,x+22,28,chosen?Red:inactive);Label(g,names[i],chosen?Fg:inactive,x+35,10,77,35,14,true);
+                if(!app.busy)Hit(k,names[i],x,0,106,56);
             }
-            string[] tools={"pause","hide","options","min","full","close"};
-            string[] desc={paused?"Продолжить · Пробел":"Пауза · Пробел","Скрыть панели · H. Щелчок возвращает панели","Параметры и оформление","Свернуть","Развернуть · F","Закрыть"};
-            for(int i=0;i<6;i++){
-                int x=748+i*34+(i>2?10:0);string k=tools[i];
-                if(hot==k)Round(g,k=="close"?Red:Active,x-15,12,30,32,5);
-                Icon(g,i==0&&paused?"play":k,x,28,hot==k?k=="close"?Color.White:Fg:Faint);
-                Hit(k,desc[i],x-16,8,32,40);
+            bool toolsReady=!app.busy&&!Locked;
+            bool menuOpen=boardPage=="menu"||boardPage=="about";
+            if(menuOpen||hot=="menu")Round(g,Active,650,12,65,32,6);
+            Color menuInk=!toolsReady?Color.FromArgb(105,Faint):menuOpen?Red:hot=="menu"?Fg:Faint;
+            Label(g,"Меню",menuInk,646,9,57,37,13.5f,true,true);
+            int slope=menuOpen?-2:2;
+            Line(g,menuInk,1.45f,701,28-slope,705,28+slope,709,28-slope);
+            if(toolsReady)Hit("menu","Меню · F10 или правая кнопка мыши",MenuBox.X,MenuBox.Y,MenuBox.Width,MenuBox.Height);
+            string[] tools={"pause","hide","options","min","close"};
+            string[] desc={(paused?"Продолжить":"Пауза")+(tab==1||GarageOpen?"":" · Пробел"),"Скрыть панели · H. Щелчок возвращает панели","Параметры игры · Ctrl+,","Свернуть","Закрыть"};
+            if(!PitOpen){
+                if(hot=="sound")Round(g,Active,723,12,30,32,5);
+                Icon(g,soundOn&&!brokenSound?"sound":"mute",738,28,hot=="sound"?Fg:Faint);
+                if(!app.busy)Hit("sound",soundOn?"Отключить звуки интерфейса":"Включить звуки интерфейса",722,8,32,40);
             }
-            Fill(g,Edge,833,19,1,18);
+            for(int i=PitOpen?2:0;i<tools.Length;i++){
+                if(i==1&&(tab==1||GarageOpen))continue;
+                int x=774+i*36+(i>2?10:0);string k=tools[i];
+                bool gear=k=="options"&&garagePage=="settings";
+                if(hot==k||gear)Round(g,k=="close"?Red:Active,x-15,12,30,32,5);
+                bool enabled=k=="options"?toolsReady:!app.busy||k=="min";
+                Icon(g,i==0&&paused?"play":k,x,28,!enabled?Color.FromArgb(105,Faint):gear?Red:hot==k?k=="close"?Color.White:Fg:Faint);
+                if(enabled&&k=="options")Hit(k,desc[i],GearBox.X,GearBox.Y,GearBox.Width,GearBox.Height);
+                else if(enabled)Hit(k,desc[i],x-16,8,32,40);
+            }
+            Fill(g,Edge,869,19,1,18);
         }
 
         void TitleArt(Graphics g){
             var s=g.Save();
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-            if(title==1)g.DrawImage(brush,new Rectangle(26,65,394,131));
-            else {
-                g.TranslateTransform(47,75);
-                using(var skew=new Matrix(1,0,-.2f,1,0,0))g.MultiplyTransform(skew);
-                if(title==2){
-                    Heavy(g,"РУССКАЯ",Color.Black,0,-5,60);
-                    Heavy(g,"ВЕРСИЯ",Red,34,45,60);
-                }else{
-                    Label(g,"К О М А Н Д Н О Е    Р А Д И О",Red,3,9,300,28,15,true);
-                    Heavy(g,"Боксы, приём!",Onyx,-1,25,45);
-                }
-            }
+            g.DrawImage(brush,new Rectangle(26,65,394,131));
             g.Restore(s);
-        }
-        static void Heavy(Graphics g,string text,Color color,int x,int y,float size){
-            using(var f=new Font("Segoe UI Black",size,FontStyle.Regular,GraphicsUnit.Pixel))
-            using(var b=new SolidBrush(color))g.DrawString(text,f,b,x,y,StringFormat.GenericTypographic);
         }
         void Platform(Graphics g){
             if(platform=="Steam"){
@@ -376,7 +482,15 @@ sealed partial class Launcher {
                 else Icon(g,"folder",69,564,Fg);
             }
             string full=app.path.Text.Trim(),shortPath=full;
-            if(full.Length>29)shortPath=full.Substring(0,Math.Min(10,full.Length))+"…"+full.Substring(full.Length-16);
+            if(full.Length>24){
+                string tail=full.TrimEnd('\\','/');
+                int end=tail.LastIndexOfAny(new[]{'\\','/'});
+                if(end>0){
+                    int dir=tail.LastIndexOfAny(new[]{'\\','/'},end-1);
+                    if(dir<0||tail.Length-dir>20)dir=end;
+                    shortPath=(full[1]==':'?full.Substring(0,3):"")+"…"+tail.Substring(dir);
+                }
+            }
             if(String.IsNullOrEmpty(shortPath))shortPath="Выбрать папку игры";
             Label(g,platform,Fg,96,541,161,24,15.5f,true);
             float dx=platform=="Steam"?157:platform=="EA app"?162:224;
@@ -391,66 +505,52 @@ sealed partial class Launcher {
         void ActionButton(Graphics g,string id,string label,bool enabled,string descr){
             Color c=enabled?(press==id?Color.FromArgb(176,4,12):hot==id?Color.FromArgb(255,28,32):Red):Color.FromArgb(82,85,94);
             using(var p=new GraphicsPath()){
-                p.AddLine(658,531,909,531);p.AddArc(903,531,12,12,270,90);
-                p.AddLine(915,537,915,591);p.AddArc(903,585,12,12,0,90);
-                p.AddLine(909,597,650,597);p.AddArc(644,585,12,12,90,100);p.CloseFigure();
+                p.AddLine(652,525,909,525);p.AddArc(903,525,14,14,270,90);
+                p.AddLine(917,532,917,593);p.AddArc(903,586,14,14,0,90);
+                p.AddLine(910,600,634,600);p.CloseFigure();
                 using(var b=new SolidBrush(c))g.FillPath(b,p);
+                if(enabled)Flag(g,p,917,525);
             }
             string t=label.ToUpperInvariant();
             float sz=t.Length>19?14:t.Length>15?15:16;
             Label(g,t,Color.White,666,537,208,53,sz,true,false,true);
             Icon(g,"arrow",hot==id&&enabled?891:888,564,Color.White);
-            if(enabled)Hit(id,descr,656,531,259,66);
+            if(enabled)Hit(id,descr,650,525,267,75);
         }
         void Segment(Graphics g,string id,string caption,int x,bool selected){
-            if(selected||hot==id)Round(g,selected?Fg:Edge,x,560,139,25,5);
-            if(selected)Icon(g,"check",x+35,573,Bar);
-            Label(g,caption,selected?Bar:Faint,x+(selected?16:0),559,selected?121:139,26,12.2f,true,true);
-            Hit(id,caption,x,557,139,32);
+            // Equal 140x32 halves with a 2 px inset; centre the visible ink of
+            // the entire group, not the label in a second, shifted rectangle.
+            const int w=140, h=32, y=557;
+            const float checkWidth=10f, gap=7f;
+            if(selected||hot==id)Round(g,selected?Fg:Edge,x,y,w,h,5);
+            Color ink=selected?Bar:Faint;
+            using(var glyphs=new GraphicsPath())
+            using(var family=new FontFamily("Segoe UI"))
+            using(var style=StringFormat.GenericTypographic)
+            using(var fill=new SolidBrush(ink)){
+                glyphs.AddString(caption,family,(int)FontStyle.Bold,12.6f,PointF.Empty,style);
+                var bounds=glyphs.GetBounds();
+                float advance=selected?checkWidth+gap:0;
+                float left=x+(w-bounds.Width-advance)*.5f;
+                float center=y+h*.5f;
+                using(var shift=new Matrix()){
+                    shift.Translate(left+advance-bounds.Left,center-bounds.Height*.5f-bounds.Top);
+                    glyphs.Transform(shift);
+                }
+                if(selected)Line(g,ink,1.7f,left,center,left+3.5f,center+3.2f,left+checkWidth,center-3.2f);
+                g.FillPath(fill,glyphs);
+            }
+            Hit(id,caption,x,y-2,w,h+4);
         }
         void TranslationBar(Graphics g){
             Platform(g);
-            Label(g,"Имена и названия",Faint,338,537,128,17,11.5f,true);
-            Icon(g,"info",454,545,Faint);Hit("names","Выбрать, переводить ли имена и названия",339,531,145,25);
-            Round(g,Edge,340,558,284,30,7);Round(g,Active,341,559,282,28,6);
+            Label(g,"Имена и названия",Faint,338,532,128,17,12.5f,true);
+            Icon(g,"info",462,541,Faint);Hit("names","Выбрать, переводить ли имена и названия",339,528,145,25);
+            Round(g,Edge,340,555,284,36,7);Round(g,Active,341,556,282,34,6);
             Segment(g,"ru","По-русски",342,app.translation.SelectedIndex==0);
-            Segment(g,"orig","В оригинале",483,app.translation.SelectedIndex==1);
+            Segment(g,"orig","В оригинале",482,app.translation.SelectedIndex==1);
             string caption=app.installed&&!app.PendingUpdate?"Обновления":app.prepare.Text;
             ActionButton(g,"run",caption,!app.busy,app.statusTitle.Text+" · "+app.statusText.Text);
-        }
-        void Tool(Graphics g,string id,string name,string icon,int x,int w){
-            Round(g,hot==id?Edge:Active,x,545,w,38,7);
-            Icon(g,icon,x+20,564,Faint);
-            Label(g,name,Fg,x+34,545,w-37,37,13,true);
-            Hit(id,name,x,545,w,38);
-        }
-        void VoiceBar(Graphics g){
-            if(hot=="engineer")Round(g,Active,46,531,287,66,8);
-            Icon(g,"voice",69,564,Red);
-            Label(g,"Русский инженер",Fg,90,539,228,24,16,true);
-            Label(g,"7 218 реплик  ·  163 МБ  ·  English",Faint,90,563,230,24,12,false);
-            Hit("engineer","Проверка, установка и возврат озвучки инженера",46,531,287,66);
-            Fill(g,Edge,340,539,1,50);
-            string status=checking?"Проверяем файлы…":sound==null?(error==""?"Проверить файлы":error):
-                sound.Installed?"Озвучка установлена":sound.GameRunning?"Закройте игру":CanDownload?"Готово к загрузке":"Нужна проверка";
-            string desc=sound==null?status:sound.Message;
-            Label(g,status,Fg,360,535,267,27,14,true);
-            Hit("summary",desc,355,530,278,31);
-            Label(g,"Голос Макса",hot=="max"?Fg:Faint,360,566,105,22,12,true);
-            Hit("max","Голос Макса",357,562,105,30);
-            Fill(g,Edge,460,570,1,15);
-            Label(g,"Язык и команды",hot=="voices"?Fg:Faint,477,566,143,22,12,true);
-            Hit("voices","Язык игры и голосовые команды",472,562,155,30);
-            string action=CanDownload?"Скачать и установить":checking?"Проверка…":sound!=null&&sound.Installed?"Управлять озвучкой":"Проверить озвучку";
-            ActionButton(g,"download",action,!app.busy&&!checking,CanDownload?"Скачать пакет с GitHub и установить в выбранную игру":desc);
-        }
-        void StatusBar(Graphics g){
-            Icon(g,"status",66,564,Red);
-            Label(g,app.statusTitle.Text,Fg,87,539,253,25,15,true);
-            Label(g,app.statusText.Text,Faint,87,563,253,24,12,false);
-            Hit("state",app.statusTitle.Text+" · "+app.statusText.Text,46,531,299,65);
-            Tool(g,"log","Журнал","info",354,117);Tool(g,"updates","Обновления","arrow",480,149);
-            ActionButton(g,"care","Состояние игры",!app.busy,"Сравнение файлов, шрифты и восстановление");
         }
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.Clear(Bar);hits.Clear();float scale=Factor;
@@ -461,15 +561,32 @@ sealed partial class Launcher {
                 g.SetClip(new Rectangle(0,0,960,640));
                 g.PixelOffsetMode=PixelOffsetMode.Half;
                 g.InterpolationMode=InterpolationMode.Bilinear;
+                if(GarageOpen){
+                    g.SmoothingMode=SmoothingMode.AntiAlias;
+                    g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+                    Header(g);PaintGarage(g);
+                    if(keyboard)foreach(var h in hits)if(h.Id==key)using(var pen=new Pen(light?Onyx:Color.White,1.7f)){
+                        var box=h.Box;box.Inflate(-2,-2);g.DrawRectangle(pen,box.X,box.Y,box.Width,box.Height);
+                    }
+                    return;
+                }
+                if(tab==1||PitOpen){
+                    // Only the shared titlebar belongs to Ink here. No old hit targets,
+                    // poster, video or action bar below the active child panel.
+                    g.SmoothingMode=SmoothingMode.AntiAlias;
+                    g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+                    Header(g);
+                    return;
+                }
                 Image img=movie==null?null:movie.Frame;
-                g.DrawImage(img??paper,new Rectangle(0,0,960,640));
+                lastPoster=seconds.Elapsed.TotalSeconds;
+                GarageArt.Car(g,img??paper,leanX,leanY,SceneTime,InkProgress);
                 if(hidden)return;
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
                 Header(g);TitleArt(g);
-                Round(g,Color.FromArgb(38,0,0,0),35,522,893,91,13);
-                Round(g,Bar,34,519,892,90,12);
-                if(tab==0)TranslationBar(g);else if(tab==1)VoiceBar(g);else StatusBar(g);
+                if(BoardVisible)DrawBoardAt(g,BoardTime);
+                else DrawHomeDock(g);
                 if(keyboard)foreach(var h in hits)if(h.Id==key)using(var pen=new Pen(Fg,1.5f)){
                     var box=h.Box;box.Inflate(-2,-2);g.DrawRectangle(pen,box.X,box.Y,box.Width,box.Height);
                 }
@@ -479,13 +596,24 @@ sealed partial class Launcher {
             Size=new Size(width,height);
             using(var b=new Bitmap(width,height))using(var g=Graphics.FromImage(b))
             using(var args=new PaintEventArgs(g,ClientRectangle)){
-                OnPaint(args);b.Save(Path.Combine(dir,name+".png"),ImageFormat.Png);
+                OnPaint(args);
+                if(tab==1&&!GarageOpen&&radio!=null){
+                    using(var pane=new Bitmap(radio.Width,radio.Height)){
+                        radio.DrawToBitmap(pane,radio.ClientRectangle);
+                        if(!radio.Controls[0].Visible)throw new InvalidOperationException("Radio body not rendered");
+                        g.DrawImageUnscaled(pane,radio.Location);
+                    }
+                }
+                b.Save(Path.Combine(dir,name+".png"),ImageFormat.Png);
             }
         }
         public void Test(string dir){
             if(!app.testing)throw new InvalidOperationException();
             Directory.CreateDirectory(dir);
             app.path.Text=@"D:\Games\F1 25";platform="Steam";paused=false;
+            // A real but invisible testing host creates native handles for the child panel.
+            app.ShowInTaskbar=false;app.Opacity=0;
+            app.Show();Application.DoEvents();app.ShowPage("install");
             SavePreview(dir,"home",960,640);
             var targets=new HashSet<string>();
             for(int k=0;k<hits.Count;k++){
@@ -493,26 +621,60 @@ sealed partial class Launcher {
                 if(!targets.Add(key))throw new InvalidOperationException("Duplicate Tab target "+key);
             }
             if(!targets.Contains("run"))throw new InvalidOperationException("Run unreachable");
+            keyboard=false;key=""; // Show both names settings without keyboard focus in the snapshots.
             if(At(new Point(828,564)).Id!="run"||At(new Point(485,24)).Id!="voice")throw new InvalidOperationException("Home");
             Activate("orig");if(app.translation.SelectedIndex!=1)throw new InvalidOperationException("Translation");
-            Activate("ru");Activate("voice");SavePreview(dir,"voice",960,640);
-            if(!CanDownload||At(new Point(864,568)).Id!="download")throw new InvalidOperationException("Voice");
-            sound.Installed=true;
-            if(CanDownload)throw new InvalidOperationException("Duplicate install");
-            SavePreview(dir,"installed",960,640);
-            Activate("status");Shortcut(Keys.D3);SavePreview(dir,"status",960,640);
-            if(At(new Point(390,565)).Id!="log")throw new InvalidOperationException("Log");
-            Shortcut(Keys.D2);light=true;PickTab(0);SavePreview(dir,"light",1536,1024);
+            if(Shortcut(Keys.F)||Shortcut(Keys.F11)||Shortcut(Keys.D1)||Shortcut(Keys.D2)||Shortcut(Keys.D3)||app.MaximizeBox)
+                throw new InvalidOperationException("Unexpected layout shortcut");
+            foreach(int width in new[]{960,1200,1440,1920}){
+                Activate("orig");SavePreview(dir,"orig-"+width,width,width*2/3);
+                Activate("ru");SavePreview(dir,"ru-"+width,width,width*2/3);
+                var a=hits.Find(delegate(Target t){return t.Id=="ru";});
+                var b=hits.Find(delegate(Target t){return t.Id=="orig";});
+                if(a.Box.Right!=b.Box.Left||a.Box.Size!=b.Box.Size||a.Box.Top!=b.Box.Top)
+                    throw new InvalidOperationException("Segment alignment");
+            }
+            Activate("voice");SavePreview(dir,"voice",960,640);
+            if(radio==null||radio.Parent!=this||radio.Top!=56||At(new Point(864,568))!=null)
+                throw new InvalidOperationException("Voice must occupy the tab");
+            if(Shortcut(Keys.Enter)||Shortcut(Keys.Space)||Shortcut(Keys.H))
+                throw new InvalidOperationException("Launcher consumed a radio key");
+            foreach(string example in new[]{"installed","cleanup","downloading"}){
+                ForgetRadio();Example=example;ResumeRadio();
+                SavePreview(dir,example,960,640);
+                if(radio==null||Controls.Count!=1||radio.Bottom!=640)
+                    throw new InvalidOperationException("Duplicate radio content");
+            }
+            boardPreview=1f;
+            Activate("status");SavePreview(dir,"status",960,640);
+            if(boardPage!="care"||At(new Point(414,565)).Id!="board.log")throw new InvalidOperationException("Board journal");
+            Activate("options");SavePreview(dir,"settings-gear",960,640);
+            if(garagePage!="settings"||app.overlayOpen||draftPath==null||!draftPath.Visible)
+                throw new InvalidOperationException("Settings gear did not open the editor");
+            Shortcut(Keys.Escape);
+            if(boardPage!="care")throw new InvalidOperationException("Settings did not return to status");
+            Activate("menu");SavePreview(dir,"menu",960,640);
+            Activate("board.about");SavePreview(dir,"about",960,640);
+            if(boardPage!="about"||app.overlayOpen)throw new InvalidOperationException("Board about");
+            light=true;PickTab(0);SavePreview(dir,"light",1536,1024);
             if(At(new Point(1230,901)).Id!="run")throw new InvalidOperationException("Scale");
             Shortcut(Keys.H);SavePreview(dir,"hidden",960,640);
             if(hits.Count!=0)throw new InvalidOperationException("Hidden");
             Shortcut(Keys.H);Shortcut(Keys.Space);
             if(hidden||!paused)throw new InvalidOperationException("Shortcuts");
-            app.ShowPage("settings");if(!app.overlayOpen||Shortcut(Keys.Space))throw new InvalidOperationException("Settings");
+            app.ShowPage("settings");if(app.overlayOpen||garagePage!="settings"||app.shade.Visible||draftPath==null)throw new InvalidOperationException("Settings");
             app.ShowPage("install");if(app.overlayOpen)throw new InvalidOperationException("Return");
-            foreach(var page in new[]{"settings","voice","care","log","updates","restore","help","about"}){
+            foreach(var b in new[]{"care","about"}){
+                app.ShowPage(b);
+                if(app.overlayOpen||boardPage!=b||app.shade.Visible)throw new InvalidOperationException("Board "+b);
+                Activate("board.close");
+            }
+            boardPreview=null;
+            foreach(var page in new[]{"settings","voice","log","updates","restore","help"}){
                 app.ShowPage(page);
-                if(!app.overlayOpen||app.currentPage!=page)throw new InvalidOperationException("Menu "+page);
+                bool embedded=page=="settings"||page=="voice";
+                if(GarageOpen!=embedded||app.overlayOpen==embedded||app.shade.Visible==embedded||app.currentPage!=page)
+                    throw new InvalidOperationException("Menu "+page);
                 app.ShowPage("install");
             }
         }
@@ -524,7 +686,7 @@ sealed partial class Launcher {
     int InkTest(string dir){
         try{
             OpenInk();ink.Test(dir);
-            File.WriteAllText(Path.Combine(dir,"check.txt"),"INK_UI_PASS tabs=3 themes=2 titles=3 game_writes=0",System.Text.Encoding.UTF8);return 0;
+            File.WriteAllText(Path.Combine(dir,"check.txt"),"INK_UI_PASS tabs=3 themes=2 titles=1 maximize=0 scales=4 game_writes=0",System.Text.Encoding.UTF8);return 0;
         }catch(Exception ex){File.WriteAllText(dir+".error.txt",ex.ToString());return 1;}
     }
 }

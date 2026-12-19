@@ -120,7 +120,19 @@ static class Updates {
   }
  }
  static void Put(string from,string to){
-  string tmp=to+".tmp-"+Guid.NewGuid().ToString("N");File.Copy(from,tmp);try{if(File.Exists(to))File.Replace(tmp,to,null);else File.Move(tmp,to);}finally{if(File.Exists(tmp))File.Delete(tmp);}
+  // Even an interruption during File.Copy leaves only a recognised data
+  // file in .updates, never an unexpected executable-directory sibling.
+  string area=Path.GetDirectoryName(Path.GetDirectoryName(from));
+  string scratch=Path.Combine(area,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(scratch);
+  string tmp=Path.Combine(scratch,"new"+Path.GetExtension(from));
+  try{
+   File.Copy(from,tmp);
+   using(var f=File.Open(tmp,FileMode.Open,FileAccess.Write,FileShare.None))f.Flush(true);
+   if(File.Exists(to))File.Replace(tmp,to,null);else File.Move(tmp,to);
+  }finally{
+   try{if(File.Exists(tmp))File.Delete(tmp);Directory.Delete(scratch,false);}
+   catch(IOException){}catch(UnauthorizedAccessException){}
+  }
  }
  static string Payload(string h){return Path.Combine(h,"payload","language.lng");}
  static ArrayList Previous(Dictionary<string,object> m,string hash){var list=new ArrayList();foreach(var x in (IEnumerable)m["previous_lng"])list.Add(x);if(!list.Contains(hash))list.Add(hash);return list;}
@@ -139,37 +151,123 @@ static class Updates {
    // Recheck against current disk state; never trust a stale UI selection.
    var fresh=Check(home,fetch);Require(fresh.Version==update.Version&&fresh.Hash==update.Hash&&fresh.Available,"Сведения об обновлении изменились. Проверьте ещё раз.");
    var m=Read(Path.Combine(home,"manifest.json"));Require(Hash(Payload(home))==Field(m,"lng"),"Локальный перевод изменён вручную. Файл сохранён без изменений.");
-   string contract=InstallContract(m);
+   string contract=InstallContract(m),oldHash=Field(m,"lng"),oldDescriptor=Hash(Path.Combine(home,"manifest.json"));
    string dir=Path.Combine(home,".updates",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
-   File.WriteAllBytes(Path.Combine(dir,"new.lng"),fetch(fresh.Url,33554432));
+   if(oldHash==fresh.Hash)File.Copy(Payload(home),Path.Combine(dir,"new.lng"));
+   else File.WriteAllBytes(Path.Combine(dir,"new.lng"),fetch(fresh.Url,33554432));
    Require(new FileInfo(Path.Combine(dir,"new.lng")).Length==fresh.Bytes&&Hash(Path.Combine(dir,"new.lng"))==fresh.Hash,"Контрольная сумма или размер загрузки не совпадает.");
    ValidateLanguage(Payload(home),Path.Combine(dir,"new.lng"));
    File.Copy(Payload(home),Path.Combine(dir,"old.lng"));File.Copy(Path.Combine(home,"manifest.json"),Path.Combine(dir,"old.json"));
    m["previous_lng"]=Previous(m,Field(m,"lng"));m["lng"]=fresh.Hash;m["text_version"]=fresh.Version;((Dictionary<string,object>)m["payload"])["language.lng"]=fresh.Hash;
    StableLanguageHash(m,fresh.Hash);
    WriteTextManifest(Path.Combine(dir,"new.json"),m,contract);
-   string pending=Path.Combine(home,"update-pending.json");Write(pending,new Dictionary<string,object>{{"transaction",Path.GetFileName(dir)},{"game",game},{"install",install},{"new_hash",fresh.Hash}});
+   string pending=Path.Combine(home,"update-pending.json"),journal=Path.Combine(dir,"recovery.json");
+   string descriptor=Path.Combine(home,"manifest.json"),nextDescriptor=Hash(Path.Combine(dir,"new.json"));
+   Require(Hash(Path.Combine(dir,"old.lng"))==oldHash&&Hash(Path.Combine(dir,"old.json"))==oldDescriptor&&
+           Hash(Payload(home))==oldHash&&Hash(descriptor)==oldDescriptor,"Перевод изменён во время подготовки.");
+   Write(journal,new Dictionary<string,object>{{"transaction",Path.GetFileName(dir)},{"game",game},{"install",install},{"new_hash",fresh.Hash}});
+   using(var f=File.Open(journal,FileMode.Open,FileAccess.Write,FileShare.None))f.Flush(true);
+   File.Move(journal,pending);
+   bool committed=false;
    try{
-    Put(Path.Combine(dir,"new.lng"),Payload(home));Put(Path.Combine(dir,"new.json"),Path.Combine(home,"manifest.json"));
+    if(oldHash!=fresh.Hash)Put(Path.Combine(dir,"new.lng"),Payload(home));
+    Put(Path.Combine(dir,"new.json"),descriptor);
+    Require(Hash(Payload(home))==fresh.Hash&&Hash(descriptor)==nextDescriptor,"Проверка установленного пакета не пройдена.");
     string output=install?engine(home,game):"Пакет обновлён в лаунчере. Для игры нажмите «Установить перевод».";
+    committed=true;
     File.Delete(pending);return "UPDATE PASS; пакет "+fresh.Version+". "+output;
-   }catch{
-    // Engine.ps1 rolls a failed game operation back to its own snapshots.
-    // Keep the journal if restoring the local package itself fails.
-    Put(Path.Combine(dir,"old.lng"),Payload(home));Put(Path.Combine(dir,"old.json"),Path.Combine(home,"manifest.json"));throw;
+   }catch(Exception failure){
+    // The engine already unwinds game writes. Roll back only the package and
+    // never erase a user's edit or repeat an already-committed game operation.
+    if(committed)throw new IOException("Обновление установлено, но журнал занят. Проверьте состояние перед повтором.",failure);
+    try{
+     string live=Hash(Payload(home)),meta=Hash(descriptor);
+     Require((live==oldHash||live==fresh.Hash)&&(meta==oldDescriptor||meta==nextDescriptor)&&
+             Hash(Path.Combine(dir,"old.lng"))==oldHash&&Hash(Path.Combine(dir,"old.json"))==oldDescriptor,
+             "Пакет или резервная копия изменились.");
+     if(live!=oldHash)Put(Path.Combine(dir,"old.lng"),Payload(home));
+     if(meta!=oldDescriptor)Put(Path.Combine(dir,"old.json"),descriptor);
+     Require(Hash(Payload(home))==oldHash&&Hash(descriptor)==oldDescriptor,"Контрольная проверка отката не пройдена.");
+     File.Delete(pending);
+    }catch(Exception rollback){
+     throw new IOException("Нужно восстановление пакета. "+rollback.Message+" Причина: "+failure.Message,
+         new AggregateException(failure,rollback));
+    }
+    throw new IOException("Предыдущий пакет перевода восстановлен автоматически. "+failure.Message,failure);
    }
   }
  }
- public static string Recover(string home,Func<string,string,string> engine){
+ public static string RecoverLocal(string home){
+  string marker=Path.Combine(home,"update-pending.json");
+  if(!File.Exists(marker))return "";
+  var journal=Read(marker);
+  if(!(journal["install"] is bool)||(bool)journal["install"])return "";
+  return RecoverCore(home,null,true);
+ }
+ public static string Recover(string home,Func<string,string,string> engine){return RecoverCore(home,engine,false);}
+ static string RecoverCore(string home,Func<string,string,string> engine,bool localOnly){
   var preflight=Read(Path.Combine(home,"update-pending.json"));
+  Require(!localOnly||(preflight["install"] is bool&&!(bool)preflight["install"]),"Автовосстановление доступно только для локального пакета.");
   if(Convert.ToBoolean(preflight["install"]))GameTextProfiles.RequireStableTarget(home,Field(preflight,"game"));
   RealDirectories(home);using(var gate=new FileStream(Path.Combine(home,"update.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
    string p=Path.Combine(home,"update-pending.json");var journal=Read(p);string id=Field(journal,"transaction");Require(System.Text.RegularExpressions.Regex.IsMatch(id,"^[a-f0-9]{32}$"),"Повреждён журнал обновления.");
    Require(Json.Serialize(journal)==Json.Serialize(preflight),"Журнал обновления изменился во время проверки.");
    string dir=Path.Combine(home,".updates",id);Require((File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0,"Транзакция является ссылкой.");
    var old=Read(Path.Combine(dir,"old.json"));Require(Hash(Path.Combine(dir,"old.lng"))==Field(old,"lng"),"Копия предыдущего текста повреждена.");
-   string contract=InstallContract(old);old["previous_lng"]=Previous(old,Field(journal,"new_hash"));WriteTextManifest(Path.Combine(dir,"recovery.json"),old,contract);
-   Put(Path.Combine(dir,"old.lng"),Payload(home));Put(Path.Combine(dir,"recovery.json"),Path.Combine(home,"manifest.json"));
+   var next=Read(Path.Combine(dir,"new.json"));
+   string contract=InstallContract(old),liveHash=Hash(Payload(home)),meta=Hash(Path.Combine(home,"manifest.json"));
+   foreach(string file in new[]{"old.lng","old.json","new.lng","new.json"})
+    Require((File.GetAttributes(Path.Combine(dir,file))&FileAttributes.ReparsePoint)==0,"Обнаружена ссылка вместо резервной копии.");
+   Require(InstallContract(next)==contract&&Field(next,"lng")==Field(journal,"new_hash")&&Hash(Path.Combine(dir,"new.lng"))==Field(next,"lng")&&
+     (liveHash==Field(old,"lng")||liveHash==Field(next,"lng"))&&
+     (meta==Hash(Path.Combine(dir,"old.json"))||meta==Hash(Path.Combine(dir,"new.json"))),
+     "Файлы не относятся к прерванной операции. Автоматическая замена остановлена.");
+   ValidateLanguage(Path.Combine(dir,"old.lng"),Path.Combine(dir,"new.lng"));
+   if(localOnly||!Convert.ToBoolean(journal["install"])){
+    Put(Path.Combine(dir,"old.lng"),Payload(home));Put(Path.Combine(dir,"old.json"),Path.Combine(home,"manifest.json"));
+    Require(Hash(Payload(home))==Field(old,"lng")&&Hash(Path.Combine(home,"manifest.json"))==Hash(Path.Combine(dir,"old.json")),
+        "Не удалось проверить локальное восстановление.");
+    File.Delete(p);return "RECOVERY PASS; предыдущий пакет автоматически восстановлен. Игра не менялась.";
+   }
+   // Recovery needs to recognise the newly installed hash, but the bootstrap
+   // only admits the exact old or new descriptor of the pending transaction.
+   // Publish an equivalent second transaction BEFORE changing that descriptor.
+   // Its new side is shared with the first, so either journal is restartable.
+   string descriptor=Path.Combine(home,"manifest.json");
+   string newHash=Field(journal,"new_hash");
+   var history=Previous(old,newHash);
+   bool known=false;
+   foreach(object item in (IEnumerable)old["previous_lng"])if(Convert.ToString(item)==newHash)known=true;
+   if(!known){
+    Require(history.Count<=1024,"История восстановления переполнена.");
+    string resume=Path.Combine(home,".updates",Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(resume);
+    Require((File.GetAttributes(resume)&FileAttributes.ReparsePoint)==0,"Папка восстановления является ссылкой.");
+    foreach(string name in new[]{"old.lng","new.lng","new.json"}){
+     string source=Path.Combine(dir,name),target=Path.Combine(resume,name);
+     File.Copy(source,target);
+     using(var f=File.Open(target,FileMode.Open,FileAccess.Write,FileShare.None))f.Flush(true);
+     Require(Hash(target)==Hash(source),"Повторная копия перевода повреждена.");
+    }
+    old["previous_lng"]=history;
+    string recovery=Path.Combine(resume,"old.json");
+    WriteTextManifest(recovery,old,contract);
+    using(var f=File.Open(recovery,FileMode.Open,FileAccess.Write,FileShare.None))f.Flush(true);
+    string marker=Path.Combine(resume,"recovery.json");
+    journal["transaction"]=Path.GetFileName(resume);
+    Write(marker,journal);
+    Require(Json.Serialize(Read(p))==Json.Serialize(preflight)&&Hash(descriptor)==meta&&Hash(Payload(home))==liveHash,
+       "Пакет изменился во время восстановления.");
+    string shared=Path.Combine(resume,"new.json");
+    if(meta!=Hash(shared))Put(shared,descriptor);
+    Require(Hash(descriptor)==Hash(shared),"Не удалось проверить переход между журналами.");
+    Put(marker,p);
+    Require(Hash(p)==Hash(marker),"Не удалось проверить журнал восстановления.");
+    dir=resume;
+   }
+   Put(Path.Combine(dir,"old.lng"),Payload(home));Put(Path.Combine(dir,"old.json"),descriptor);
+   Require(Hash(Payload(home))==Field(old,"lng")&&Hash(descriptor)==Hash(Path.Combine(dir,"old.json")),
+        "Не удалось подтвердить возврат прежнего перевода.");
    // If an installed game had been updated before a crash, explicitly reinstall
    // the previous text. Factory backups remain untouched by Engine.ps1.
    string game=Field(journal,"game");if(Convert.ToBoolean(journal["install"]))engine(home,game);

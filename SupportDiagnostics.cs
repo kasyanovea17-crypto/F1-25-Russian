@@ -13,6 +13,7 @@ using System.Web.Script.Serialization;
 
 // Local support evidence only. Never changes game files or protection settings.
 internal static class SupportDiagnostics {
+ internal static Func<bool,string,bool> SignedFont {get;set;}
  const int MaxEvents=160, MaxDetail=12288, MaxJournalBytes=4194304;
  static readonly object Gate=new object();
  static readonly List<Dictionary<string,object>> Events=new List<Dictionary<string,object>>();
@@ -196,6 +197,9 @@ internal static class SupportDiagnostics {
    result["russianFont"]=CompareResource(files,fonts+"fonts_russian.erp",InventoryText(hashes,fonts+"fonts_russian.erp"),"",false);
    result["russianFontSmall"]=CompareResource(files,fonts+"fonts_russian_r_p.erp",InventoryText(hashes,fonts+"fonts_russian_r_p.erp"),"",false);
    if(classic&&InventoryDigest(files,fonts+"fonts_russian_r_p.erp")=="49f786c9f63d75d91d51fc1e5fe108b94456e3b3c1b5e3d0e0ca8a81363baf4c")result["russianFontSmall"]="match";
+   if(SignedFont!=null&&exe=="46009bd31f49d93a92d73cbd0b66131d2b37964a92da7293168d3c3a872d9389"&&
+      (classic||dat=="9c93b8251d0c6f576c2e346247edb47a789da2837f7e2da4fedb2d434986cdec")&&
+      SignedFont(classic,InventoryDigest(files,fonts+"fonts_russian_r_p.erp")))result["russianFontSmall"]="match";
    result["languageEnglishSlot"]=CompareResource(files,texts+"language_eng.lng",standard,original,true);
    result["languageJapaneseSlot"]=CompareResource(files,texts+"language_jap.lng",standard,original,true);
    result["status"]="compared";return result;
@@ -225,7 +229,36 @@ internal static class SupportDiagnostics {
   return "Файлы перевода совпадают с комплектом. Переустановка текста не требуется.";
  }
  static readonly object ScanGate=new object();
+ // UI receives structured evidence from the same read, never from localized log strings.
+ internal sealed class CareSnapshot {
+  internal readonly string Profile, Font;
+  internal readonly int Changed, Unknown;
+  internal readonly bool Stock, Matches;
+  internal bool VersionChanged,TranslationReset;
+  internal string Build;
+  internal CareSnapshot(Dictionary<string,object> tr,int changed,int unknown){
+   string archive=Field(tr,"archive"),slot=Field(tr,"languageEnglishSlot");
+   Changed=changed;Unknown=unknown;Profile=Field(tr,"profile");
+   Stock=archive=="stock";
+   bool localized=archive=="localized"||archive=="classic_v0.28";
+   bool fonts=Field(tr,"russianFont")=="match"&&Field(tr,"russianFontSmall")=="match";
+   Font=Stock?"Оригинал":!localized?"Не определён":!fonts?"Проверьте шрифт":
+    archive=="classic_v0.28"?"Классический · v0.28":"Современный";
+   Matches=localized&&fonts&&(slot=="original_names"||slot=="russian")&&slot==Field(tr,"languageJapaneseSlot");
+  }
+ }
  internal static string CompareGame(string home,string game,string root){
+  CareSnapshot snapshot;
+  return CompareForBoard(home,game,root,out snapshot);
+ }
+ internal static string CompareForBoard(string home,string game,string root,out CareSnapshot snapshot){
+  return CompareProgress(home,game,root,out snapshot,null);
+ }
+ internal static string CompareProgress(string home,string game,string root,out CareSnapshot snapshot,Action<int,int> progress){
+  return CompareStable(home,game,root,out snapshot,progress,null);
+ }
+ internal static string CompareStable(string home,string game,string root,out CareSnapshot snapshot,Action<int,int> progress,Action beforeCommit){
+  snapshot=null;
   lock(ScanGate){
    string dir=LocalPath(game,true).TrimEnd('\\');
    if(!File.Exists(Path.Combine(dir,"F1_25.exe")))throw new IOException("В выбранной папке нет F1_25.exe.");
@@ -238,10 +271,11 @@ internal static class SupportDiagnostics {
     prev=Json().Deserialize<Dictionary<string,string>>(File.ReadAllText(file,Utf8));
     if(prev==null)throw new IOException("Повреждён снимок сравнения.");
    }
-   var info=(Dictionary<string,object>)GameEvidence(dir,home,true);
+   var info=(Dictionary<string,object>)GameEvidence(dir,home,true,progress);
    if(Field(info,"status")!="read")throw new IOException("Не удалось проверить папку. "+Field(info,"error"));
    var tr=InventoryValue(info,"translationEvidence") as Dictionary<string,object>;
    var state=new Dictionary<string,string>();var details=new StringBuilder();int changed=0,unknown=0;
+   bool versionChanged=false;
    foreach(Dictionary<string,object> item in (List<object>)info["files"]){
     string name=Field(item,"relative"),before,now=Field(item,"sha256");
     if(!prev.TryGetValue(name,out before)||!Regex.IsMatch(before??"",@"\A(?:missing|[0-9a-f]{64})\z"))before="";
@@ -252,42 +286,60 @@ internal static class SupportDiagnostics {
     }
     state[name]=now;
     if(before==""||before==now)continue;
+    if(name=="F1_25.exe"&&before!="missing"&&now!="missing")versionChanged=true;
     changed++;details.AppendLine((now=="missing"?"Удалён: ":before=="missing"?"Добавлен: ":"Изменён: ")+name);
     details.AppendLine("  "+before+" → "+now);
    }
    var steam=InventoryValue(info,"steam") as Dictionary<string,object>;
    string build=Field(steam,"buildid"),oldBuild;
+   if(prev.TryGetValue("build",out oldBuild)&&Regex.IsMatch(oldBuild??"",@"\A\d{1,20}\z"))
+    state["build"]=oldBuild; // keep a known value while Steam is replacing its manifest
    if(Regex.IsMatch(build,@"\A\d{1,20}\z")){
     state["build"]=build;
-    if(prev.TryGetValue("build",out oldBuild)&&Regex.IsMatch(oldBuild??"",@"\A\d{1,20}\z")&&oldBuild!=build)details.Insert(0,"Steam Build: "+oldBuild+" → "+build+"\r\n");
+    if(prev.TryGetValue("build",out oldBuild)&&Regex.IsMatch(oldBuild??"",@"\A\d{1,20}\z")&&oldBuild!=build){
+     versionChanged=true;details.Insert(0,"Steam Build: "+oldBuild+" → "+build+"\r\n");
+    }
    }
+   snapshot=new CareSnapshot(tr,changed,unknown){VersionChanged=versionChanged,Build=state.ContainsKey("build")?state["build"]:""};
+   string saved;
+   bool hadTranslation=prev.TryGetValue("textReady",out saved)&&saved=="yes";
+   snapshot.TranslationReset=versionChanged&&unknown==0&&hadTranslation&&snapshot.Stock;
+   state["textReady"]=(unknown==0?snapshot.Matches:hadTranslation)?"yes":"no";
    string tmp=Path.Combine(root,Guid.NewGuid().ToString("N")+".tmp");bool created=false;
    try{
     byte[] bytes=Utf8.GetBytes(Json().Serialize(state));
     using(var fs=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){created=true;fs.Write(bytes,0,bytes.Length);fs.Flush(true);}
+    // A cancelled or stale garage check must not replace the previous inventory.
+    if(beforeCommit!=null)beforeCommit();
     if(first)File.Move(tmp,file);else File.Replace(tmp,file,null);created=false;
    }finally{if(created)File.Delete(tmp);}
+   if(versionChanged)details.Insert(0,"Обнаружено изменение сборки F1 25. "+
+     (unknown>0?"Дождитесь обновления игры и повторите проверку.":snapshot.Matches?"Перевод совпадает с комплектом. Повторная установка не требуется.":
+     snapshot.TranslationReset?"Игра вернула исходные файлы. Сначала проверьте совместимость, затем установите перевод заново.":
+     snapshot.Stock?"Обнаружен оригинал. Проверьте совместимость перед установкой перевода.":"Проверьте совместимость, прежде чем менять файлы.")+"\r\n");
    return AdviceForTranslation(tr)+"\r\n"+(first?"Первое сравнение: сохранён исходный снимок.":"С прошлого сравнения изменено файлов: "+changed+".")+
     (unknown>0?" Не проверено: "+unknown+".":"")+"\r\n"+Field(tr,"profile")+"   "+DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss")+
     "\r\nАрхив: "+Meaning(Field(tr,"archive"))+"   Текст: "+Meaning(Field(tr,"languageEnglishSlot"))+"\r\n"+details;
   }
  }
 
- static object GameEvidence(string game,string home,bool compareAudio=false){
+ static object GameEvidence(string game,string home,bool compareAudio=false,Action<int,int> progress=null){
   return Section(delegate{
    string directory=LocalPath(game,true);if(!Directory.Exists(directory))throw new IOException("Game directory is not a directory.");
    var data=new Dictionary<string,object>{{"status","read"},{"directory",Redact(directory)},{"actualPlaybackLanguage","not_measured"},{"runtimePlaybackVerified",false}};
    data["disk"]=DiskEvidence(directory);
    var files=new List<object>();var index=new Dictionary<string,object>(StringComparer.OrdinalIgnoreCase);
-   foreach(string name in new[]{"F1_25.exe","F1_25_dx12.exe","EAAntiCheat.GameServiceLauncher.exe","game.dat",
+   string[] targets={"F1_25.exe","F1_25_dx12.exe","EAAntiCheat.GameServiceLauncher.exe","game.dat",
     @"2025_asset_groups\ui_package\fonts_japanese.erp",@"2025_asset_groups\ui_package\fonts_efigs_r_p.erp",
     @"2025_asset_groups\ui_package\fonts_russian.erp",@"2025_asset_groups\ui_package\fonts_russian_r_p.erp",
     @"localisation\2025_russian\language_eng.lng",@"localisation\2025_russian\language_jap.lng",
-    @"audio\2025\speech\en_engineer1_startup.nfs",@"audio\2025\speech\en_engineer1.nfs"}){
+    @"audio\2025\speech\en_engineer1_startup.nfs",@"audio\2025\speech\en_engineer1.nfs"};
+   foreach(string name in targets){
     bool audio=name.EndsWith(".nfs",StringComparison.OrdinalIgnoreCase);
     var row=(Dictionary<string,object>)FileEvidence(Path.Combine(directory,name),!audio||compareAudio,
      audio||name=="game.dat"||name.StartsWith("F1_25",StringComparison.Ordinal)?536870912L:67108864L);
     row["relative"]=name;files.Add(row);index[name]=row;
+    if(progress!=null)progress(files.Count,targets.Length);
    }
    data["files"]=files;data["translationEvidence"]=TranslationEvidence(home,index);
    data["steam"]=Section(delegate{
@@ -317,7 +369,8 @@ internal static class SupportDiagnostics {
  internal static string BuildLabel(){return (string)RunningBuild()["label"];}
  static object PackageEvidence(string home){
   return Section(delegate{string dir=LocalPath(home,true);var files=new List<object>();foreach(string name in new[]{"Launcher.exe","manifest.json","Engine.ps1","Compatibility.cs","CatalogFeed.cs","updates/catalog-seed.signed","audio/MaxVoiceHost.ps1","audio/MaxVoice.ps1","speech/SpeechHost.ps1",
-    "EngineerVoiceUI.cs","EngineerBanks.cs","EngineerDownload.cs","InkHome.cs","InkMovie.cs",
+    "EngineerVoiceUI.cs","EngineerRadio.cs","EngineerBanks.cs","EngineerDownload.cs","InkHome.cs","InkMovie.cs","PitStop.cs","PitBoard.cs",
+    "Updater.cs","GrandPrix.cs","PackFeed.cs","RaceMotion.cs","TeamRadio.cs","Resumable.cs",
     "assets/ink/first.jpg","assets/ink/live.mp4","assets/ink/brand.png","assets/ink/race-lettering.png"})files.Add(FileEvidence(Path.Combine(dir,name.Replace('/',Path.DirectorySeparatorChar)),true,167772160));var result=new Dictionary<string,object>{{"status","read"},{"directory",Redact(dir)},{"members",files}};
    result["disk"]=DiskEvidence(dir);
    result["manifestVersions"]=Section(delegate{string path=LocalPath(Path.Combine(dir,"manifest.json"),true);if(new FileInfo(path).Length>1048576)throw new InvalidDataException("Manifest exceeds size limit.");var m=Json().DeserializeObject(File.ReadAllText(path,Utf8)) as Dictionary<string,object>;if(m==null)throw new InvalidDataException("Manifest shape invalid.");var versions=new Dictionary<string,object>();foreach(string key in new[]{"version","text_version"}){object v;if(m.TryGetValue(key,out v)&&v is string)versions[key]=Limit(Redact((string)v),80);}return versions;});return result;});

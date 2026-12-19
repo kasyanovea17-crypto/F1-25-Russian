@@ -6,6 +6,7 @@ audio/payload/* -text
 assets/ink/*.jpg -text
 assets/ink/*.png -text
 assets/ink/*.mp4 -text
+assets/ink/*.wav -text
 assets/font-choice.zip -text
 
 # The optional engineer ZIP is distributed separately. Keep old archived

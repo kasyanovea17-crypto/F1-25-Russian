@@ -207,14 +207,19 @@ Write-Output ('EXACT_PUBLISHER_PASS cases='+$cases)
     check('"Голос инженера · выбор озвучки"' in launcher and 'engineerVoiceButton.Click+=(a,e)=>ShowEngineerVoiceChild();' in launcher,
           'engineer choice exposed')
     child = launcher[launcher.index(' void ShowEngineerVoiceChild(){'):launcher.index('\n void RefreshVoice()', launcher.index(' void ShowEngineerVoiceChild(){'))]
+    ink = (ROOT / 'InkHome.cs').read_text('utf-8-sig')
+    radio = (ROOT / 'EngineerVoiceUI.cs').read_text('utf-8-sig')
+    resume = ink[ink.index('public void ResumeRadio()'):ink.index('internal void PickTab(')]
     check('if(busy)return;' in child and
           'String.IsNullOrWhiteSpace(path.Text)||!Directory.Exists(path.Text.Trim())' in child and
-          'ShowPage("settings")' in child and
-          'catch(Exception ex)' in child and 'failed=true;' in child and
-          'StartupDiagnostics.Message(ex)' in child and 'ShowPage("error")' in child and
-          'finally{if(!failed)ShowPage("voice");}' in child,
-          'engineer child busy/empty-path/error guards and conditional page restoration')
-    check('if(args.Length==2&&args[0]=="--engineer-voice-self-test")return EngineerVoiceWindow.SelfTest' in launcher,
+          'ShowPage("settings")' in child and 'ShowPage("install");' in child and
+          'ink.PickTab(1);' in child and 'ShowDialog' not in child and
+          'catch(Exception ex)' in resume and 'ForgetRadio();tab=0;' in resume and
+          'StartupDiagnostics.Message(ex)' in resume and 'ShowPage("error")' in resume,
+          'engineer tab busy/empty-path/error guards and cleanup on failure')
+    check('EngineerVoicePanel : UserControl' in radio and 'Controls.Add(radio);' in ink and
+          'radio.CanLeave()' in ink, 'engineer panel embedded with navigation guard')
+    check('if(args.Length==2&&args[0]=="--engineer-voice-self-test")return EngineerVoicePanel.SelfTest' in launcher,
           'engineer automated test entry')
     check(launcher.count('StartupDiagnostics.Message(ex)') >= 3, 'typed startup and operation diagnostics integrated')
     report = dict(status='PASS', checks=len(checks) + 66, source_assertions=checks,

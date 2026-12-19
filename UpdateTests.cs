@@ -15,6 +15,14 @@ class UpdateTests {
  static byte[] Fetch(string u,int max){var b=u.EndsWith("stable.json")?Encoding.UTF8.GetBytes(json.Serialize(channel)):next;Check(b.Length<=max,"fetch limit");return b;}
  static void Reject(Action a,string label){try{a();}catch{checks++;Console.WriteLine("PASS "+label);return;}throw new Exception("Expected rejection: "+label);}
  static string P(){return Path.Combine(home,"payload","language.lng");}
+ static void Crash(bool install){
+  string[] dirs=Directory.GetDirectories(Path.Combine(home,".updates"));string dir=null;
+  foreach(string d in dirs)if(File.Exists(Path.Combine(d,"old.json")))dir=d;
+  if(dir==null)throw new Exception("no rollback fixture");
+  File.Copy(Path.Combine(dir,"new.lng"),P(),true);
+  File.WriteAllText(Path.Combine(home,"update-pending.json"),json.Serialize(new Dictionary<string,object>{
+    {"transaction",Path.GetFileName(dir)},{"game",game},{"install",install},{"new_hash",Updates.Hash(P())}}));
+ }
  static void Preserved(Dictionary<string,object> before,Dictionary<string,object> after){
   foreach(var item in before){
    if(item.Key=="previous_lng"||item.Key=="lng"||item.Key=="text_version")continue;
@@ -43,7 +51,21 @@ class UpdateTests {
   Reset("same");channel["version"]=oldVersion;channel["sha256"]=Updates.Hash(P());channel["file"]=oldVersion+"/language.lng";Check(!Updates.Check(home,Fetch).Available,"same version");
   Reset("local");var u=Updates.Check(home,Fetch);Check(u.Available,"new version");string text=Updates.Apply(home,u,Fetch,"",false,(h,g)=>{throw new Exception("must not run engine");});Check(text.StartsWith("UPDATE PASS")&&Updates.Hash(P())==u.Hash&&Updates.LocalVersion(home)==newVersion,"local update");Check(!File.Exists(Path.Combine(home,"update-pending.json")),"committed journal");
   Reset("game");u=Updates.Check(home,Fetch);int calls=0;Updates.Apply(home,u,Fetch,game,true,(h,g)=>{Check(Updates.Hash(P())==u.Hash&&g==game,"engine receives new text");calls++;return "INSTALL PASS (fixture)";});Check(calls==1,"one install");
-  Reset("failure");u=Updates.Check(home,Fetch);string old=Updates.Hash(P());Reject(()=>Updates.Apply(home,u,Fetch,game,true,(h,g)=>{throw new IOException("simulated engine failure");}),"engine error");Check(Updates.Hash(P())==old&&Updates.LocalVersion(home)==oldVersion,"local rollback");Reject(()=>Updates.Check(home,Fetch),"pending operation");Check(Updates.Recover(home,(h,g)=>{Check(Updates.Hash(P())==old,"previous text recovered");return "RESTORE FIXTURE";}).StartsWith("RECOVERY PASS"),"explicit recovery");Check(!File.Exists(Path.Combine(home,"update-pending.json")),"recovery journal");
+  Reset("failure");u=Updates.Check(home,Fetch);string old=Updates.Hash(P());Reject(()=>Updates.Apply(home,u,Fetch,game,true,(h,g)=>{throw new IOException("simulated engine failure");}),"engine error");Check(Updates.Hash(P())==old&&Updates.LocalVersion(home)==oldVersion,"local rollback");Check(!File.Exists(Path.Combine(home,"update-pending.json")),"automatic rollback removed local marker");
+  Crash(false);Check(Updates.RecoverLocal(home).StartsWith("RECOVERY PASS")&&Updates.Hash(P())==old,"local restart");
+  Crash(true);Check(Updates.RecoverLocal(home)=="","no implicit game write");Reject(()=>Updates.Check(home,Fetch),"pending operation");Check(Updates.Recover(home,(h,g)=>{Check(Updates.Hash(P())==old,"previous text recovered");return "RESTORE FIXTURE";}).StartsWith("RECOVERY PASS"),"explicit recovery");Check(!File.Exists(Path.Combine(home,"update-pending.json")),"recovery journal");
+  Reset("recover-retry");u=Updates.Check(home,Fetch);
+  Updates.Apply(home,u,Fetch,game,true,(h,g)=>"FIXTURE SUCCESS");
+  Crash(true);
+  Reject(()=>Updates.Recover(home,(h,g)=>{throw new IOException("test lock held during recovery");}),"second interruption while restoring");
+  string markerPath=Path.Combine(home,"update-pending.json");
+  Check(File.Exists(markerPath)&&Updates.Hash(P())==old,"retry retains old payload and journal");
+  var retry=Updates.Read(markerPath);string retryDir=Path.Combine(home,".updates",Updates.Field(retry,"transaction"));
+  string live=Updates.Hash(Path.Combine(home,"manifest.json"));
+  Check(live==Updates.Hash(Path.Combine(retryDir,"old.json"))||live==Updates.Hash(Path.Combine(retryDir,"new.json")),"restart after interrupted recovery is a valid single-file bundle");
+  Check(Updates.RecoverLocal(home)=="","retry still needs game confirmation");
+  Check(Updates.Recover(home,(h,g)=>{Check(Updates.Hash(P())==old,"retry previous text");return "RETRY";}).StartsWith("RECOVERY PASS")&&!File.Exists(markerPath),"retry restored the original");
+  Console.WriteLine("PASS retry after interruption during game restore");
   Reset("native-contract");var before=Updates.Read(Path.Combine(home,"manifest.json"));
   File.WriteAllText(Path.Combine(home,"payload","fonts_russian.erp"),"NATIVE FONT SENTINEL");
   File.WriteAllText(Path.Combine(home,"payload","native-config.patch"),"NATIVE PATCH SENTINEL");
@@ -58,7 +80,7 @@ class UpdateTests {
   Reset("native-recovery");before=Updates.Read(Path.Combine(home,"manifest.json"));u=Updates.Check(home,Fetch);
   Reject(()=>Updates.Apply(home,u,Fetch,game,true,(h,g)=>{throw new IOException("fixture engine failure");}),"native rollback failure injection");
   Preserved(before,Updates.Read(Path.Combine(home,"manifest.json")));
-  Updates.Recover(home,(h,g)=>"RESTORED FIXTURE");Preserved(before,Updates.Read(Path.Combine(home,"manifest.json")));
+  Crash(true);Updates.Recover(home,(h,g)=>"RESTORED FIXTURE");Preserved(before,Updates.Read(Path.Combine(home,"manifest.json")));
   Console.WriteLine("PASS native install metadata preserved through rollback and recovery");
   Reset("hash");u=Updates.Check(home,Fetch);next[100]^=1;Reject(()=>Updates.Apply(home,u,Fetch,"",false,null),"bad SHA256");Check(Updates.LocalVersion(home)==oldVersion,"bad hash no change");
   Reset("format");u=Updates.Check(home,Fetch);next[0]=0;File.WriteAllBytes(Path.Combine(root,"bad.lng"),next);channel["sha256"]=Updates.Hash(Path.Combine(root,"bad.lng"));u=Updates.Check(home,Fetch);Reject(()=>Updates.Apply(home,u,Fetch,"",false,null),"invalid LNG with matching hash");

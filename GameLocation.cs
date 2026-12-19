@@ -23,7 +23,7 @@ sealed class GameLocationResult {
 
 // Discovery reads only bounded local metadata. Resource compatibility remains
 // Engine's job; finding marker files never prepares or installs the translation.
-static class GameLocation {
+static partial class GameLocation {
  const int MaximumTextBytes=1048576,MaximumPath=1024,MaximumRoots=32,MaximumCandidates=64;
  const string AppId="3059520";
  public const string SavedSource="Сохранённая папка",SteamSource="Steam",EaSource="EA app",AdjacentSource="Папка лаунчера";

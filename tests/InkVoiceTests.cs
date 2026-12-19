@@ -122,6 +122,27 @@ internal static class InkVoiceTests
                 File.Delete(archive);
             }
             Assert(Directory.GetFiles(dir, "*.part").Length == 0, "no residual temporary downloads");
+            var forget = (Action<string>)type.GetMethod("ForgetAt", Static).CreateDelegate(typeof(Action<string>));
+            string pinned = (string)type.GetField("Archive", Static).GetRawConstantValue();
+            string isolated = Path.Combine(dir, "voice");
+            Directory.CreateDirectory(isolated);
+            string owned = Path.Combine(isolated, pinned);
+            string partial = owned + "." + Guid.NewGuid().ToString("N") + ".part";
+            string unrelated = owned + ".personal.part";
+            File.WriteAllText(unrelated,"foreign data");
+            File.WriteAllText(owned,"damaged download");
+            File.WriteAllText(partial,"interrupted download");
+            Reject<ArgumentException>(delegate { forget(unrelated); }, "unknown file name");
+            using (File.OpenRead(owned))
+                Reject<IOException>(delegate { forget(owned); }, "locked cache not removed");
+            Assert(File.Exists(owned) && File.Exists(partial),"locked cache unchanged");
+            forget(owned);
+            Assert(!File.Exists(owned) && !File.Exists(partial),"archive and partial cleaned");
+            Assert(File.ReadAllText(unrelated)=="foreign data","kept other files");
+            File.Delete(unrelated);
+            forget(owned);
+            forget(owned);
+            Assert(!Directory.Exists(isolated),"idempotent removal");
             Console.WriteLine("INK_VOICE_PASS mode={0} checks={1} pack_bytes={2} transfers={3} cache_hit=verified game_writes=0",
                               online ? "github" : "offline", checks, expected, transfers);
             return 0;

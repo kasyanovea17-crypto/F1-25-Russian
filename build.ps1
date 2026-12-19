@@ -26,10 +26,12 @@ Need ($names.Count-ge50-and$names.Count-le4096) 'Expected the reviewed Ink launc
 $expectedSources=@(
  'Compatibility.cs','GameLocation.cs','GameTextProfiles.cs','LaunchContext.cs','Launcher.cs',
  'MaxVoiceUI.cs','SpeechUI.cs','TranslationVariants.cs','Updater.cs','StartupDiagnostics.cs',
- 'EngineerVoiceUI.cs','EngineerBanks.cs','EngineerDownload.cs','InkHome.cs','InkMovie.cs',
- 'SupportDiagnostics.cs','CatalogFeed.cs'
+ 'EngineerVoiceUI.cs','EngineerRadio.cs','EngineerBanks.cs','EngineerDownload.cs','InkHome.cs','InkMovie.cs','PitStop.cs','PitBoard.cs',
+ 'SupportDiagnostics.cs','CatalogFeed.cs','PackFeed.cs','RaceMotion.cs','GrandPrix.cs','GarageChecks.cs','GarageMotion.cs','Garage.cs','GaragePaint.cs','TeamRadio.cs','Resumable.cs'
 )
 $inkMedia=@('assets/ink/first.jpg','assets/ink/live.mp4','assets/ink/brand.png','assets/ink/race-lettering.png')
+$radio=Join-Path $r 'assets/ink/radio-preview.wav'
+Need ((Hash $radio) -ceq '754d6f9cd9992fc49661584cf963845270d1e741e41fed7b8d8f348d0ce1222a') 'Radio demo is missing or has changed.'
 $sources=@($names|Where-Object{$_ -match '\.cs$'})
 Need ($sources.Count -eq $expectedSources.Count) 'Unexpected runtime C# source set.'
 foreach($required in ($expectedSources+$inkMedia)){
@@ -57,6 +59,11 @@ foreach($field in $m.payload.PSObject.Properties){Need ($field.Name-match'^[a-zA
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $arguments=@('/nologo','/utf8output','/target:winexe','/platform:x64','/optimize+','/warn:4','/warnaserror+','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll',('/out:'+(Join-Path $out 'Launcher.exe')))+@($sources|ForEach-Object{Join-Path $out $_})
 $arguments+=('/resource:'+(Join-Path $r 'assets/font-choice.zip')+',F1RU.FontChoice.zip')
+$arguments+=('/resource:'+(Join-Path $r 'assets/ink/engineer-radio.png')+',F1RU.EngineerRadio.png')
+$arguments+=('/resource:'+(Join-Path $r 'assets/ink/radio-preview.wav')+',F1RU.RadioPreview.wav')
+foreach($image in 'pit-base.png','pit-rotor.png','pit-light.png','pit-brake.png','pit-font.ttf'){
+ $arguments+=('/resource:'+(Join-Path $r ('assets/ink/'+$image))+',F1RU.Pit.'+$image)
+}
 & $csc @arguments
 Need ($LASTEXITCODE-eq0) 'Native launcher compilation failed.'
 $result=Join-Path $out 'UI_VERIFICATION.txt'
