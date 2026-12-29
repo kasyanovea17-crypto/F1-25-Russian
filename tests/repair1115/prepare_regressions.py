@@ -41,7 +41,7 @@ def main():
   if not ok: raise AssertionError(label)
   checks.append(label)
  def engine(home,g,action,extra=()):
-  return run([PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',home/'Engine.ps1','-Action',action,'-GamePath',g,'-TestMode',*extra])
+  return run([PS,'-NoProfile','-NonInteractive','-File',home/'Engine.ps1','-Action',action,'-GamePath',g,'-TestMode',*extra])
  def deny(g,enabled):
   assert g.is_relative_to(work) and g.name=='test-game'
   args=['icacls.exe',g,'/deny','*S-1-1-0:(WD,AD)'] if enabled else ['icacls.exe',g,'/remove:d','*S-1-1-0']

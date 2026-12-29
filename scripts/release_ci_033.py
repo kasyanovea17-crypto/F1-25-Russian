@@ -52,7 +52,7 @@ def validate_contract():
 def main():
  parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--skip-build',action='store_true');args=parser.parse_args()
  REPORTS.mkdir(parents=True,exist_ok=True);need(not EXE.exists(),'Preserve existing EXE; use a fresh checkout')
- if not args.skip_build:run('STAGE',[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'build.ps1','-PackageOnly'])
+ if not args.skip_build:run('STAGE',[PS,'-NoProfile','-File',ROOT/'build.ps1','-PackageOnly'])
  need((PACKAGE/'Launcher.exe').is_file(),'Package not staged');m=validate_contract();counts={};native=[]
  source_runtime_pins={}
  for name in ALLOW_NAMES:
@@ -60,13 +60,13 @@ def main():
   source=ROOT/('manifest.base.json' if name=='manifest.json' else name)
   need(digest(PACKAGE/name)==digest(source),'Staged package is stale: '+name)
   source_runtime_pins[name]=digest(source)
- text=run('DIAGNOSTIC_CORE',[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'tests/diagnostics/support_core_tests.ps1','-OutputDirectory',REPORTS/'diagnostic-core'])
- need('SUPPORT_DIAGNOSTICS_TESTS_PASS checks=66' in text,'Diagnostic core regression');counts['diagnostic_core_checks']=66
+ text=run('DIAGNOSTIC_CORE',[PS,'-NoProfile','-File',ROOT/'tests/diagnostics/support_core_tests.ps1','-OutputDirectory',REPORTS/'diagnostic-core'])
+ need('SUPPORT_DIAGNOSTICS_TESTS_PASS checks=72' in text,'Diagnostic core regression');counts['diagnostic_core_checks']=72
  diagnostic_ui=compile_test('ReleaseDiagnosticsUI',[ROOT/'tests/diagnostics/UiDiagnosticsTests.cs']);output=REPORTS/'DIAGNOSTIC_UI.txt'
  text=run('DIAGNOSTIC_UI',[diagnostic_ui,PACKAGE/'Launcher.exe',REPORTS/'diagnostic-ui',output],output)
  need('DIAGNOSTIC_UI_PASS checks=70' in text,'Diagnostic UI regression');counts['diagnostic_ui_checks']=70
- text=run('DIAGNOSTIC_VOICE',[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'tests/diagnostics/voice_journal_tests.ps1','-Source',ROOT,'-Output',ROOT.parent/('diagnostic-voice-ci-'+uuid.uuid4().hex)])
- need('VOICE_JOURNAL_PASS checks=59' in text,'Voice diagnostic regression');counts['diagnostic_voice_checks']=59
+ text=run('DIAGNOSTIC_VOICE',[PS,'-NoProfile','-File',ROOT/'tests/diagnostics/voice_journal_tests.ps1','-Source',ROOT,'-Output',ROOT.parent/('diagnostic-voice-ci-'+uuid.uuid4().hex)])
+ need('VOICE_JOURNAL_PASS checks=62' in text,'Voice diagnostic regression');counts['diagnostic_voice_checks']=62
  text=run('DIAGNOSTIC_TEXT',[sys.executable,ROOT/'tests/diagnostics/text_journal_regression.py','--source',ROOT,'--output',REPORTS/'diagnostic-text'])
  need('TEXT_JOURNAL_WRAPPER_PASS checks=12' in text and 'TEXT_JOURNAL_SOURCE_PASS checks=7' in text,'Text diagnostic regression');counts['diagnostic_text_checks']=19
  feed=compile_test('CatalogFeedTests',[ROOT/'CatalogFeed.cs',ROOT/'tests/catalog/CatalogFeedTests.cs'])
@@ -75,14 +75,14 @@ def main():
  text=run('CATALOG_ENGINE',[PS,'-NoProfile','-NonInteractive','-File',ROOT/'tests/catalog/EngineCatalogTests.ps1'])
  need('CATALOG_ENGINE_PASS checks=39' in text,'Catalog identity or archive regression');counts['catalog_engine_checks']=39
  run('STARTUP_REGRESSIONS',[sys.executable,ROOT/'tests/release033/startup_regressions.py','--work',REPORTS/'startup033'])
- startup=read(REPORTS/'startup033/artifact.json');need(startup['status']=='PASS' and startup['checks']==80,'Startup recovery/diagnostic regressions');counts['startup_checks']=80
- run('ENGINEER_PROCESS_GUARD',[PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',ROOT/'tests/release033/EngineerProcessTests.ps1','-Output',REPORTS/'ENGINEER_PROCESS.json'])
+ startup=read(REPORTS/'startup033/artifact.json');need(startup['status']=='PASS' and startup['checks']==220 and startup['protection_flow_checks']==103 and startup['cache_recovery_checks']==90 and startup['voice_pin_matches'] is True,'Startup protection and diagnostic regressions');counts['startup_checks']=startup['checks']
+ run('ENGINEER_PROCESS_GUARD',[PS,'-NoProfile','-NonInteractive','-File',ROOT/'tests/release033/EngineerProcessTests.ps1','-Output',REPORTS/'ENGINEER_PROCESS.json'])
  process_guard=read(REPORTS/'ENGINEER_PROCESS.json');need(process_guard['checks']==44,'Process guard regressions');counts['engineer_process_checks']=44
- run('ENGINEER_PRIVILEGE_GUARD',[PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',ROOT/'tests/release033/EngineerPrivilegeTests.ps1','-SourceRoot',ROOT,'-Output',REPORTS/'ENGINEER_PRIVILEGE.json'])
+ run('ENGINEER_PRIVILEGE_GUARD',[PS,'-NoProfile','-NonInteractive','-File',ROOT/'tests/release033/EngineerPrivilegeTests.ps1','-SourceRoot',ROOT,'-Output',REPORTS/'ENGINEER_PRIVILEGE.json'])
  privilege_guard=read(REPORTS/'ENGINEER_PRIVILEGE.json');need(privilege_guard['status']=='PASS' and privilege_guard['checks']==43 and privilege_guard['elevatedResult'] is True and privilege_guard['nonElevatedResult'] is False and privilege_guard['gameWrites'] is False,'Privilege guard regressions');counts['engineer_privilege_checks']=43
  run('SOURCE_CONTRACTS',[sys.executable,ROOT/'tests/release033/source_contract_tests.py','--work',REPORTS/'source-contracts033'])
- contracts=read(REPORTS/'source-contracts033/artifact.json');need(contracts['status']=='PASS' and contracts['checks']==95,'Source contract regressions');counts['source_contract_checks']=95
- for flag,name,key,count in [('--self-test','UI','ui_checks',239),('--speech-self-test','SPEECH_UI','speech_ui_checks',48),('--max-voice-self-test','MAX_UI','max_ui_checks',52),('--engineer-voice-self-test','ENGINEER_UI','engineer_ui_checks',41)]:
+ contracts=read(REPORTS/'source-contracts033/artifact.json');need(contracts['status']=='PASS' and contracts['checks']==96,'Source contract regressions');counts['source_contract_checks']=96
+ for flag,name,key,count in [('--self-test','UI','ui_checks',252),('--speech-self-test','SPEECH_UI','speech_ui_checks',48),('--max-voice-self-test','MAX_UI','max_ui_checks',52),('--engineer-voice-self-test','ENGINEER_UI','engineer_ui_checks',82)]:
   _,text=hook(PACKAGE/'Launcher.exe',flag,'NATIVE_'+name);match=re.search(r'checks=(\d+)',text)
   need(match and int(match[1])==count,'Unexpected '+name+' result');counts[key]=count;native.append(text.strip())
  profile=compile_test('ReleaseProfileTests',[TESTS/'Profile120GateTests.cs',ROOT/'Updater.cs',ROOT/'GameTextProfiles.cs',ROOT/'TranslationVariants.cs'])
@@ -109,7 +109,7 @@ def main():
  library=compile_test('ReleaseDeepFixture',[patched]+[ROOT/name for name in SOURCES if name!='Launcher.cs'],'library')
  deep=compile_test('ReleaseDeepAudit',[TESTS/'DeepStateAudit.cs']);text=run('DEEP_STATE',[deep,library,REPORTS/'DEEP_STATE.txt'])
  need('DEEP_STATE_AUDIT checks=80 findings=0' in text,'Deep-state regression');counts['deep_state_checks']=80
- run('SINGLE_EXE_TRANSACTIONS',[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'single_exe/source/Test-SingleExe.ps1',
+ run('SINGLE_EXE_TRANSACTIONS',[PS,'-NoProfile','-File',ROOT/'single_exe/source/Test-SingleExe.ps1',
   '-PackageDirectory',PACKAGE,'-WorkDirectory',REPORTS/'single-exe-tests','-Version','0.33.2-ci','-UpdaterSourceDirectory',ROOT])
  single=read(REPORTS/'single-exe-tests/results/CI_RESULTS.json')
  need(single['status']=='PASS' and single['checks']==50 and single['rollbackCopyRestored'] and single['actualUpdaterIntegration'] and single['argumentForwarding'] and single['exitCodePropagation'],'Single-EXE transaction checks failed')
@@ -122,7 +122,7 @@ def main():
  (PACKAGE/'UI_VERIFICATION.txt').write_text('\n'.join(native)+'\nDeep-state80; footer390; profiles80; layout27; discovery/context results recorded by release CI.\nVisual screenshots and live game tests remain pending.\n',encoding='utf-8')
  names=[name for name in (ROOT/'.release/package-v0.33.txt').read_text(encoding='utf-8-sig').splitlines() if name]
  (PACKAGE/'SHA256SUMS.txt').write_text('\n'.join(digest(PACKAGE/name)+'  '+name for name in names if name!='SHA256SUMS.txt')+'\n',encoding='utf-8')
- run('SINGLE_EXE_BUILD',[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'single_exe/source/Build-SingleExe.ps1','-PackageDirectory',PACKAGE,'-OutputExe',EXE,'-Version',VERSION,'-AllowList',ROOT/'.release/package-v0.33.txt','-EnableTextUpdates'])
+ run('SINGLE_EXE_BUILD',[PS,'-NoProfile','-File',ROOT/'single_exe/source/Build-SingleExe.ps1','-PackageDirectory',PACKAGE,'-OutputExe',EXE,'-Version',VERSION,'-AllowList',ROOT/'.release/package-v0.33.txt','-EnableTextUpdates'])
  work=EXE.parent/(EXE.stem+'.build');receipt=read(work/'BUILD_RECEIPT.json');manifest=read(work/'bundle.json')
  need(receipt['status']=='PASS' and receipt['files']==PACKAGE_FILES and receipt['exeSha256']==digest(EXE),'Receipt mismatch')
  need(set(item['path'] for item in manifest['files'])==set(names),'Manifest/allowlist mismatch')

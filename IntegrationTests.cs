@@ -1,7 +1,7 @@
 using System;using System.IO;using System.Text;using System.Diagnostics;
 class IntegrationTests {
  static string Engine(string home,string game,string action){
-  var s=new ProcessStartInfo("powershell.exe","-NoProfile -ExecutionPolicy Bypass -File \""+Path.Combine(home,"Engine.ps1")+"\" -Action "+action+" -GamePath \""+game+"\" -TestMode"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
+  var s=new ProcessStartInfo("powershell.exe","-NoProfile -File \""+Path.Combine(home,"Engine.ps1")+"\" -Action "+action+" -GamePath \""+game+"\" -TestMode"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
   using(var p=Process.Start(s)){var err=p.StandardError.ReadToEndAsync();string result=p.StandardOutput.ReadToEnd();p.WaitForExit();result+=err.Result;if(p.ExitCode!=0)throw new Exception(result);return result;}
  }
  static int Main(string[] a){try{

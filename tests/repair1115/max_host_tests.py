@@ -13,7 +13,7 @@ def main():
         (case/'MaxVoice.ps1').write_text("param($Action,$GamePath,$PackageRoot)\nWrite-Output '"+json.dumps(data)+"'\nexit "+str(code)+'\n',encoding='utf-8-sig')
         owned=pathlib.Path(os.environ['TEMP'])/('F1RU-MaxVoice-'+uuid.uuid4().hex);owned.mkdir();result=owned/'result.json'
         try:
-            cmd=[str(ps),'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(host),'-Action','status','-GamePath',str(case),'-ResultPath',str(result)]
+            cmd=[str(ps),'-NoProfile','-NonInteractive','-File',str(host),'-Action','status','-GamePath',str(case),'-ResultPath',str(result)]
             r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE);assert result.is_file(),r.stderr.decode(errors='replace');raw=result.read_text('utf-8-sig');response=json.loads(raw)
             (case/'RESULT.json').write_text(raw,encoding='utf-8')
             rows.append({'command':subprocess.list2cmdline(cmd),'input':data,'coreExit':code,'exit':r.returncode,'response':response,'stderr':r.stderr.decode('utf-8-sig')})

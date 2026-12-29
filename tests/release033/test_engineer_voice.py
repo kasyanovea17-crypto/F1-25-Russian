@@ -22,7 +22,7 @@ def run(package,out):
         return root
     def hashes(root):return {b:sha(root/'game/audio/2025/speech'/b) for b in banks}
     def action(root,mode,code=0,fail='None'):
-        args=[str(ps),'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(engine),'-PackageRoot',str(engine.parent),'-GamePath',str(root/'game'),'-FixtureRoot',str(root),'-Action',mode,'-FixtureFailPoint',fail]
+        args=[str(ps),'-NoProfile','-NonInteractive','-File',str(engine),'-PackageRoot',str(engine.parent),'-GamePath',str(root/'game'),'-FixtureRoot',str(root),'-Action',mode,'-FixtureFailPoint',fail]
         p=subprocess.run(args,capture_output=True,encoding='utf-8',errors='replace',timeout=180)
         receipts.append(dict(action=mode,fixture=root.name,failpoint=fail,exit_status=p.returncode,stdout=p.stdout,stderr=p.stderr))
         need(p.returncode==code,f'{root.name}/{mode}/{fail}: exit {p.returncode}, expected{code}: {p.stdout} {p.stderr}')

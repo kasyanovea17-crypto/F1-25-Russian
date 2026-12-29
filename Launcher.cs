@@ -10,18 +10,23 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyFileVersion("0.33.2.10")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.33.2-r10")]
+[assembly: System.Reflection.AssemblyProduct("F1 25 на русском · Гараж")]
 
 
-// Read-only compatibility checks never elevate. Mutations use an explicit Windows
-// consent prompt and return a bounded, correlated result instead of redirected
-// streams (which are unavailable with UseShellExecute/runas).
+
+
+// Preparation runs entirely in process. For a write operation on a non-elevated
+// desktop, ask Windows to run this same executable with a fixed action and nonce.
+// Validate the returned action, path, selected variant, stages, result and exit code.
 static class TextEngineBridge {
- internal sealed class Outcome {internal int Code;internal string Output;internal Exception DiagnosticError;}
+ internal sealed class Outcome {internal int Code;internal string Output;internal Exception DiagnosticError;internal string NativeStages;}
  internal static bool Mutation(string action){if(action!="prepare"&&action!="install"&&action!="restore")throw new ArgumentException("Неизвестная операция установки.");return action!="prepare";}
  static void NoLinks(string path){string cursor=Path.GetFullPath(path);while(!String.IsNullOrEmpty(cursor)){if((File.Exists(cursor)||Directory.Exists(cursor))&&(File.GetAttributes(cursor)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылка в пути установки отклонена: "+cursor);cursor=Path.GetDirectoryName(cursor);}}
  internal sealed class RuntimeLease:IDisposable {
   readonly List<FileStream> streams=new List<FileStream>();
-  static readonly string[,] Pins=new string[,]{{"Engine.ps1","6b8b9ada85bf5b1e408ecfd6b2af8b6ba59e87ae89b5e0e9cd0a0c8f94b8c8b2"},{"CatalogFeed.cs","6c268aaf7bd90025f0337c1ee426aed2b6c8bf74c32dd2d5cc25e995d49f7c40"},{"updates/catalog-seed.signed","e8bc2751cdc3e434fb2d6ffc6ff62b78313b3d9f6729f4b7f7c7567bad373f37"},{"Compatibility.cs","b033a17999d2781f333b300afc0645c0e72aa54a632ea481fcd37ed68e61c3f0"}};
+  static readonly string[,] Pins=new string[,]{{"NativeText.cs","bbe59d0f65ba9ff44894b0afe4ffcca688c087d0604506cea35ea3a25bdcf111"},{"CatalogFeed.cs","6c268aaf7bd90025f0337c1ee426aed2b6c8bf74c32dd2d5cc25e995d49f7c40"},{"updates/catalog-seed.signed","e8bc2751cdc3e434fb2d6ffc6ff62b78313b3d9f6729f4b7f7c7567bad373f37"},{"Compatibility.cs","b033a17999d2781f333b300afc0645c0e72aa54a632ea481fcd37ed68e61c3f0"}};
   FileStream Hold(string home,string relative,long maximum){
    string full=Path.GetFullPath(Path.Combine(home,relative));if(!full.StartsWith(Path.GetFullPath(home).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("Файл вышел из папки комплекта.");NoLinks(full);
    var stream=new FileStream(full,FileMode.Open,FileAccess.Read,FileShare.Read);streams.Add(stream);if(stream.Length<=0||stream.Length>maximum)throw new IOException("Размер файла комплекта не прошёл проверку: "+relative);return stream;
@@ -29,9 +34,9 @@ static class TextEngineBridge {
   static string Hash(FileStream stream){using(var hash=System.Security.Cryptography.SHA256.Create()){string value=BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","").ToLowerInvariant();stream.Position=0;return value;}}
   internal RuntimeLease(string home,string action="prepare"){try{
    Mutation(action);
-   for(int n=0;n<Pins.GetLength(0);n++)if(Hash(Hold(home,Pins[n,0],4194304))!=Pins[n,1])throw new IOException("Модуль установки изменён. Переоткройте исходный комплект: "+Pins[n,0]);
+   for(int n=0;n<Pins.GetLength(0);n++)if(Hash(Hold(home,Pins[n,0],4194304))!=Pins[n,1])throw new IOException("[PACKAGE_INTEGRITY] Модуль установки изменён: "+Pins[n,0]);
    Hold(home,"manifest.json",262144);var manifest=Updates.Read(Path.Combine(home,"manifest.json"));object raw;
-   if(Updates.InstallContractHash(manifest)!="642c610a4c563ed360527e56de638d009bcd15157a3ad92de4faf59a180853ad")throw new InvalidDataException("Описание установки изменено. Переоткройте исходный комплект лаунчера.");
+   if(Updates.InstallContractHash(manifest)!="642c610a4c563ed360527e56de638d009bcd15157a3ad92de4faf59a180853ad")throw new InvalidDataException("[PACKAGE_INTEGRITY] Описание установки изменено. Операция остановлена.");
    Updates.ValidateMutableText(manifest,"0.15.6","96b28cbdbb82508b66c6ccc6c829501561237895d9c622512e169d5e66022161",new string[]{"8b39a89c1b88a7b4fead950e5ade103e4f0905ac38d19bb41376575488dd3347","d4c577bdc47540bd32f17c5f63045afd92445d41cad1cd9ddce4150e940db78d","1cf0970adfdf681b0d6e6a0501943106de2f010c241dad6f846143242d760c94","5b1a60cb2295794104144e3e40630b2472883ec1f077e261cd3f7852d81e9d7f","8c06bf5882fb185b4864f8e412f2de6d8bd6eb5087e88c99626113b489fee6fa","1dbf258f4707857fd37414f680dcdd54167ca89b4d0f6b4f99a40f32740d13e8","cfe0a0bb5db47707c9822572c62fcf206d351a9f2cef82a999777c449aac905e","6a3b951d07d3b77dfdced827e0d1422dfa49bc82868c5101075153a7ef84fe7e","e121be4a39a786c8e28a64fd190bf17e2a02b68140b1b28adcae81eee9da1c05","1f6c91f1cc7d1ffa13508e74ca08e65d504f8288f5fa98208794372c788e112b","45199bc7188adabce90453509bdab95b1fcfa2f41ad5092a859f815f105a50cb"});
    if(action=="restore")return; // Restore reads verified game backups, not installation payloads.
    if(!manifest.TryGetValue("payload",out raw)||!(raw is Dictionary<string,object>))throw new InvalidDataException("В комплекте отсутствует список ресурсов.");
@@ -41,17 +46,73 @@ static class TextEngineBridge {
   }catch{Dispose();throw;}}
   public void Dispose(){foreach(var stream in streams)stream.Dispose();streams.Clear();}
  }
- internal static string SystemPowerShell(){return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),@"System32\WindowsPowerShell\v1.0\powershell.exe");}
- internal static ProcessStartInfo StartInfo(string home,string action,string game,string variant,string result){
-  bool mutation=Mutation(action);if(!TranslationVariants.Valid(variant))throw new ArgumentException("Неизвестный вариант перевода.");
-  if(!Path.IsPathRooted(game)||game.IndexOf('"')>=0||game.IndexOf('\r')>=0||game.IndexOf('\n')>=0)throw new ArgumentException("Нужен полный путь к игре.");
-  string arguments="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+MaxVoiceWindow.Quote(Path.Combine(home,"Engine.ps1"))+" -Action "+action+" -Translation "+variant+" -GamePath "+MaxVoiceWindow.Quote(GameTextProfiles.CanonicalPath(game));
-  if(mutation){if(String.IsNullOrEmpty(result))throw new ArgumentException("Отсутствует путь результата установки.");arguments+=" -ResultPath "+MaxVoiceWindow.Quote(result);}
-  var si=new ProcessStartInfo(SystemPowerShell(),arguments){UseShellExecute=mutation,CreateNoWindow=!mutation,WindowStyle=ProcessWindowStyle.Hidden};
-  if(mutation)si.Verb="runas";else{si.RedirectStandardOutput=true;si.RedirectStandardError=true;si.StandardOutputEncoding=Encoding.UTF8;si.StandardErrorEncoding=Encoding.UTF8;}return si;
+ static bool Elevated(){
+  using(var identity=System.Security.Principal.WindowsIdentity.GetCurrent())
+   return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+ }
+ static string ReplyPath(string id){
+  if(!Regex.IsMatch(id??"",@"\A[a-f0-9]{32}\z"))throw new InvalidDataException("Неверный идентификатор установки.");
+  string dir=Path.Combine(Path.GetFullPath(Path.GetTempPath()),"F1RU-Text-"+id);
+  string file=Path.Combine(dir,"result.json");
+  NativeText.NoLinks(file);
+  if(!Directory.Exists(dir)||File.Exists(file)||Directory.Exists(file))
+   throw new IOException("Проверьте учётную запись в запросе Windows: нет отдельной папки результата.");
+  return file;
+ }
+ internal static ProcessStartInfo StartInfo(string home,string action,string game,string variant,string id){
+  if(!Mutation(action))return null;
+  if(!TranslationVariants.Valid(variant)||!Regex.IsMatch(id??"",@"\A[a-f0-9]{32}\z"))
+   throw new ArgumentException("Неверные параметры установки.");
+  string path=NativeText.GameDirectory(game);
+  string program=Path.GetFullPath(typeof(TextEngineBridge).Assembly.Location);
+  if(!String.Equals(Path.Combine(GameTextProfiles.CanonicalPath(home),"Launcher.exe"),program,StringComparison.OrdinalIgnoreCase))
+   throw new InvalidDataException("Нужно открыть лаунчер из папки комплекта.");
+  NativeText.NoLinks(program);
+  string arguments="--text-commit "+action+" "+variant+" "+MaxVoiceWindow.Quote(path)+" "+id;
+  return new ProcessStartInfo(program,arguments){UseShellExecute=true,Verb="runas",WorkingDirectory=Path.GetDirectoryName(program)};
+ }
+ // The privileged entry accepts a fixed operation and a nonce, never a command,
+ // script, package directory, result path or an untrusted file list.
+ internal static int Commit(string[] args){
+  if(args==null||args.Length!=5||args[0]!="--text-commit"||(args[1]!="install"&&args[1]!="restore")||
+     !TranslationVariants.Valid(args[2])||!Regex.IsMatch(args[4]??"",@"\A[a-f0-9]{32}\z"))return 2;
+  try{
+   if(!Elevated())return 5;
+   string file=ReplyPath(args[4]),game=NativeText.GameDirectory(args[3]);
+   string home=AppDomain.CurrentDomain.BaseDirectory;
+   var stages=new List<string>();
+   var outcome=NativeText.Run(home,args[1],game,args[2],delegate(string tag,string label){stages.Add(tag);});
+   var data=new {schema=1,action=args[1],gamePath=game,translation=args[2],exitCode=outcome.Code,output=outcome.Output,stages=stages};
+   byte[] bytes=new UTF8Encoding(false,true).GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=1048576}.Serialize(data));
+   if(bytes.Length>1048576||!String.Equals(file,ReplyPath(args[4]),StringComparison.OrdinalIgnoreCase))return 1;
+   using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+    stream.Write(bytes,0,bytes.Length);stream.Flush(true);
+   }
+   return outcome.Code;
+  }catch(UnauthorizedAccessException){return 5;}catch(Exception){return 1;}
+ }
+ internal static int RestoreOriginal(string[] args){
+  if(args==null||args.Length<1||args.Length>2||args[0]!="--restore-original")return 2;
+  const string title="F1 25 · Возврат оригинала";
+  try{
+   string path;
+   if(args.Length==2)path=args[1];
+   else using(var picker=new FolderBrowserDialog{Description="Выберите папку F1 25 с файлом F1_25.exe",ShowNewFolderButton=false}){
+    if(picker.ShowDialog()!=DialogResult.OK)return 1223;
+    path=picker.SelectedPath;
+   }
+   path=NativeText.GameDirectory(path);
+   if(MessageBox.Show("Вернуть оригинальные текст и шрифты в этой папке?\n\n"+path+"\n\nОзвучка не изменится.",title,
+      MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return 1223;
+   Outcome outcome=Execute(AppDomain.CurrentDomain.BaseDirectory,"restore",path,TranslationVariants.Russian);
+   MessageBox.Show(outcome.Code==0?"Оригинал восстановлен.":outcome.Output,title,MessageBoxButtons.OK,
+      outcome.Code==0?MessageBoxIcon.Information:MessageBoxIcon.Error);
+   return outcome.Code;
+  }catch(Exception ex){MessageBox.Show(StartupDiagnostics.Message(ex),title,MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;}
  }
  internal static Outcome ParseResult(string file,string action,string game,string variant,int code){
-  NoLinks(file);if(!File.Exists(file)||new FileInfo(file).Length>1048576)throw new IOException("Windows не вернула отчёт установки. Код: "+code+". При запросе Windows используйте ту же учётную запись; подробности — в журнале защиты.");
+  NoLinks(file);if(!File.Exists(file))throw new IOException(SupportDiagnostics.MissingResult(code));
+  if(new FileInfo(file).Length>1048576)throw new InvalidDataException("Отчёт установки слишком велик.");
   var json=new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=1048576};Dictionary<string,object> data;
   try{data=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8));}catch(ArgumentException ex){throw new InvalidDataException("Ответ установки не является корректным JSON.",ex);}catch(InvalidOperationException ex){throw new InvalidDataException("Ответ установки не является корректным JSON.",ex);}
   object schema,reportedAction,reportedGame,reportedVariant,reportedCode,reportedOutput;
@@ -60,7 +121,17 @@ static class TextEngineBridge {
   if((string)reportedAction!=action||(string)reportedVariant!=variant||!String.Equals(reportedPath,GameTextProfiles.CanonicalPath(game),StringComparison.OrdinalIgnoreCase)||(int)reportedCode!=code||(code!=0&&code!=1&&code!=3&&code!=5))throw new InvalidDataException("Ответ установки не соответствует выбранной операции.");
   string output=(string)reportedOutput;if(output.Length>262144)throw new InvalidDataException("Журнал установки повреждён.");
   if(code==0&&!Regex.IsMatch(output,@"(?m)^"+action.ToUpperInvariant()+@" PASS;"))throw new InvalidDataException("Модуль не подтвердил завершение операции.");
-  return new Outcome{Code=code,Output=output};
+  object rawStages;var stages=new List<string>();
+  if(data.TryGetValue("stages",out rawStages)){
+   var values=rawStages as System.Collections.IEnumerable;
+   if(values==null||values is string)throw new InvalidDataException("Неверные этапы операции.");
+   foreach(object step in values){
+    string value=step as string;
+    if(stages.Count>=24||!Regex.IsMatch(value??"",@"\Anative\.[a-z]{1,24}\z"))throw new InvalidDataException("Неверный этап операции.");
+    stages.Add(value);
+   }
+  }
+  return new Outcome{Code=code,Output=output,NativeStages=String.Join(" → ",stages.ToArray())};
  }
  static void Cleanup(string owned){try{string full=Path.GetFullPath(owned),parent=Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\');if(!String.Equals(Path.GetDirectoryName(full),parent,StringComparison.OrdinalIgnoreCase)||!Regex.IsMatch(Path.GetFileName(full),@"^F1RU-Text-[a-f0-9]{32}$"))return;NoLinks(full);string result=Path.Combine(full,"result.json");NoLinks(result);if(File.Exists(result))File.Delete(result);if(Directory.Exists(full)&&Directory.GetFileSystemEntries(full).Length==0)Directory.Delete(full);}catch(IOException){}catch(UnauthorizedAccessException){}}
  internal static Outcome Execute(string home,string action,string game,string variant){
@@ -69,17 +140,41 @@ static class TextEngineBridge {
   catch(Exception ex){SupportDiagnostics.End(operation,observedExit,"Текстовая операция остановлена.",ex);throw;}
  }
  static Outcome ExecuteCore(string home,string action,string game,string variant,string operation,ref int observedExit){
-  bool mutation=Mutation(action);string owned=null;
-  SupportDiagnostics.Stage(operation,"package.verify","Проверка комплекта и профиля: "+variant);
-  try{using(var lease=new RuntimeLease(home,action)){
-   string result=null;if(mutation){NoLinks(Path.GetTempPath());owned=Path.Combine(Path.GetTempPath(),"F1RU-Text-"+Guid.NewGuid().ToString("N"));if(Directory.Exists(owned)||File.Exists(owned))throw new IOException("Папка результата уже существует.");Directory.CreateDirectory(owned);NoLinks(owned);result=Path.Combine(owned,"result.json");}
-   SupportDiagnostics.Stage(operation,mutation?"windows.consent":"host.start",mutation?"Ожидается подтверждение Windows.":"Запуск проверки без изменения игры.");
-   var start=StartInfo(home,action,game,variant,result);using(var process=Process.Start(start)){if(process==null)throw new IOException("Windows не вернула процесс установки.");
-    SupportDiagnostics.Stage(operation,"host.wait","Модуль запущен; ожидается результат.");
-    if(!mutation){var error=process.StandardError.ReadToEndAsync();string output=process.StandardOutput.ReadToEnd();process.WaitForExit();observedExit=process.ExitCode;return new Outcome{Code=process.ExitCode,Output=output+error.Result};}
-    process.WaitForExit();observedExit=process.ExitCode;SupportDiagnostics.Stage(operation,"result.validate","Код процесса: "+process.ExitCode);return ParseResult(result,action,game,variant,process.ExitCode);
+  bool mutation=Mutation(action);
+  Action<string,string> notify=(tag,message)=>SupportDiagnostics.Stage(operation,tag,message);
+  notify("package.verify","Проверка комплекта и профиля: "+variant+" · C# / r10");
+  if(!mutation||Elevated()){
+   var direct=NativeText.Run(home,action,game,variant,notify);
+   observedExit=direct.Code;
+   return direct;
+  }
+  string owned=null;
+  try{
+   using(var lease=new RuntimeLease(home,action)){
+    string id=Guid.NewGuid().ToString("N");
+    var start=StartInfo(home,action,game,variant,id);
+    string dir=Path.Combine(Path.GetFullPath(Path.GetTempPath()),"F1RU-Text-"+id);
+    NativeText.NoLinks(dir);
+    if(File.Exists(dir)||Directory.Exists(dir))throw new IOException("Папка результата уже существует.");
+    Directory.CreateDirectory(dir);owned=dir;
+    string result=ReplyPath(id);
+    notify("windows.consent","Ожидается подтверждение Windows.");
+    using(var process=Process.Start(start)){
+     if(process==null)throw new IOException("Windows не вернула процесс установки.");
+     notify("native.wait","Выполняется операция с текстом. Ожидается результат.");
+     process.WaitForExit();
+     observedExit=process.ExitCode;
+     notify("result.validate","Код процесса: "+observedExit);
+     var outcome=ParseResult(result,action,game,variant,observedExit);
+     if(!String.IsNullOrEmpty(outcome.NativeStages))notify("native.summary","Этапы модуля: "+outcome.NativeStages);
+     return outcome;
+    }
    }
-  }}catch(System.ComponentModel.Win32Exception ex){if(ex.NativeErrorCode==1223)return new Outcome{Code=1223,DiagnosticError=ex,Output="ОШИБКА: Запрос Windows отменён. Изменение файлов не начато."};throw;}finally{if(owned!=null)Cleanup(owned);}
+  }catch(System.ComponentModel.Win32Exception ex){
+   if(ex.NativeErrorCode!=1223)throw;
+   observedExit=1223;
+   return new Outcome{Code=1223,DiagnosticError=ex,Output="ОШИБКА: Запрос Windows отменён. Изменение файлов не начато."};
+  }finally{if(owned!=null)Cleanup(owned);}
  }
 }
 
@@ -156,7 +251,7 @@ sealed partial class Launcher : Form {
  ModalShade shade;Panel header,footer;Button settingsButton,voiceButton,moreButton,folderButton,installCancel,restoreCancel,journal;ComboBox settingsVoice;TextBox dialogStatus;Label errorHint,operationTitle,successText,settingsPathError;ContextMenuStrip moreMenu;Image headerMark;bool installed,changingVoice,overlayOpen,previewPending,loadingFolder,folderAmbiguous;string folderPreferencePath;Control returnFocus;
  Launcher(bool testMode){
   testing=testMode;string prefs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Karsvein","F1RU");translationPreferencePath=Path.Combine(prefs,"text-variant.txt");voicePreferencePath=Path.Combine(prefs,"voice-language.txt");folderPreferencePath=Path.Combine(prefs,"game-folder.txt");
-  Glyphs.Load(home);Text="F1 25 · На русском · 0.33.2 · новый интерфейс";AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;ClientSize=new Size(960,640);FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.CenterScreen;BackColor=Theme.Background;ForeColor=Theme.Ink;Font=new Font("Segoe UI",10.5f);DoubleBuffered=true;KeyPreview=true;
+  Glyphs.Load(home);Text="F1 25 · На русском · 0.33.2-r10 · Гараж";AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;ClientSize=new Size(960,640);FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.CenterScreen;BackColor=Theme.Background;ForeColor=Theme.Ink;Font=new Font("Segoe UI",10.5f);DoubleBuffered=true;KeyPreview=true;
   string hero=Path.Combine(home,"assets","redesign","hero-branded.png"),mark=Path.Combine(home,"assets","redesign","header-source.jpg");if(File.Exists(hero))using(var image=Image.FromFile(hero))backdrop=new Bitmap(image);if(File.Exists(mark))using(var image=Image.FromFile(mark))headerMark=new Bitmap(image);
   header=new Panel{Bounds=new Rectangle(0,0,960,48),BackColor=Theme.Background};Controls.Add(header);header.Paint+=(a,e)=>{var saved=e.Graphics.Save();e.Graphics.ScaleTransform(header.Width/960f,header.Height/48f);if(headerMark!=null)e.Graphics.DrawImage(headerMark,new Rectangle(34,16,118,18),54,26,188,29,GraphicsUnit.Pixel);using(var pen=new Pen(accent))e.Graphics.DrawLine(pen,171,16,171,34);e.Graphics.Restore(saved);};header.MouseDown+=DragWindow;
   careButton=ButtonAt(header,"Состояние игры",348,7,166,34,false);
@@ -546,13 +641,14 @@ sealed partial class Launcher : Form {
   });
  }
  static void RecordReportFailure(Exception ex){string operation=SupportDiagnostics.Begin("diagnostics","export","");SupportDiagnostics.End(operation,-1,"Сохранение отчёта прервано.",ex);}
- void BuildAbout(){var p=Page("about","О проекте",450);LabelAt(p,"F1 25 — русский текст и субтитры\nАвтор и разработчик: Karsvein\nЛаунчер "+TextUpdate.LauncherVersion+"\n"+SupportDiagnostics.BuildLabel()+"\n\nТочные профили: 1.18, 1.20, 1.24, 1.26, 1.27.\nШрифт входит в этот EXE.\nШтатные шрифты, EXE и античит не меняются.\nЗамечания к переводу: EDITORIAL_NOTES.json.",24,79,512,218,11,FontStyle.Regular,muted);var git=ButtonAt(p,"GitHub · исходный код и релизы",24,304,512,40,false,0xf3ed);git.Click+=(a,e)=>OpenContact(TextUpdate.Repository);
+ void BuildAbout(){var p=Page("about","О проекте",450);LabelAt(p,"F1 25 — русский текст и субтитры\nАвтор и разработчик: Karsvein\nЛаунчер "+TextUpdate.LauncherVersion+"-r10\n"+SupportDiagnostics.BuildLabel()+"\n\nТочные профили: 1.18, 1.20, 1.24, 1.26, 1.27.\nШрифт входит в этот EXE.\nШтатные шрифты, EXE и античит не меняются.\nЗамечания к переводу: EDITORIAL_NOTES.json.",24,79,512,218,11,FontStyle.Regular,muted);var git=ButtonAt(p,"GitHub · исходный код и релизы",24,304,512,40,false,0xf3ed);git.Click+=(a,e)=>OpenContact(TextUpdate.Repository);
   ContactAt(p,"Telegram",24,366,0xf5b3,TelegramUrl);ContactAt(p,"Steam",200,366,0xf6c1,SteamUrl);ContactAt(p,"Почта",376,366,0xf32c,MailUrl);
  }
  void ContactAt(Control parent,string title,int x,int y,int glyph,string url){var b=ButtonAt(parent,title,x,y,160,40,false,glyph);contactTips.SetToolTip(b,url);b.Click+=(a,e)=>OpenContact(url);}
  const string DefaultErrorHint="Откройте журнал. Если нужна помощь, сохраните отчёт и передайте ZIP разработчику.";
  static string ErrorReason(string output){string reason=(output??"").Trim();const string marker="ОШИБКА:";int at=reason.LastIndexOf(marker,StringComparison.OrdinalIgnoreCase);return at<0?reason:reason.Substring(at+marker.Length).Trim();}
  static string NextStep(int code,string reason){
+  string guidance=SupportDiagnostics.SecurityStep(reason);if(guidance.Length!=0)return guidance;
   if(reason.IndexOf("[EA_PROFILE]",StringComparison.Ordinal)>=0)return "Для новой установки нужен обновлённый профиль. Сохраните ZIP-отчёт. Не удаляйте файлы EA или уже установленный перевод.";
   if(code==1223)return "Чтобы продолжить, повторите операцию и подтвердите запрос Windows.";
   if(reason.StartsWith("[CLASSIC_FONT]",StringComparison.Ordinal))return "Если нужен классический шрифт, оставьте установку как есть. Этот каталог предназначен для штатных игровых файлов.";
@@ -673,7 +769,7 @@ sealed partial class Launcher : Form {
   if(action!="restore"){string actual=SteamVoice();if(actual.Length>0&&actual!=SelectedVoice){prepared=false;RefreshControls();ShowPage("voice");SetStatus("Язык Steam отличается","Примените выбранную озвучку в Steam или измените выбор здесь.",accent);return;}}
   string variant=SelectedTranslation;string game=path.Text.Trim();if(game.Length==0||game.IndexOf('"')>=0){SetStatus("Проверьте папку игры","Укажите полный путь к установленной F1 25.",accent);return;}
   try{game=GameTextProfiles.CanonicalPath(game);}catch(Exception ex){RecordUiFailure("game.path.validate",ex);InvalidatePreparation();RefreshControls();SetStatus("Проверьте папку игры",ex.Message,accent);return;}
-  if(!File.Exists(Path.Combine(home,"Engine.ps1"))||!File.Exists(Path.Combine(home,"manifest.json"))){RecordUiFailure("package.preflight",new FileNotFoundException("В комплекте отсутствует Engine.ps1 или manifest.json."));SetStatus("Переоткройте EXE лаунчера","Встроенные файлы пакета не прошли проверку; запустите исходный EXE заново.",accent);return;}
+  if(!File.Exists(Path.Combine(home,"NativeText.cs"))||!File.Exists(Path.Combine(home,"manifest.json"))){RecordUiFailure("package.preflight",new FileNotFoundException("[PACKAGE_MISSING] В комплекте отсутствует NativeText.cs или manifest.json."));SetStatus("Комплект неполный","Проверьте «Журнал защиты». Не возвращайте файлы из карантина.",accent);return;}
   var pit=BeginPit(action);
   busy=true;RefreshControls();SetStatus(action=="prepare"?"Проверяем файлы…":action=="install"?"Устанавливаем перевод…":"Восстанавливаем оригинал…","Дождитесь завершения. Идёт проверка файлов.",accent);
   ThreadPool.QueueUserWorkItem(delegate{
@@ -717,6 +813,28 @@ sealed partial class Launcher : Form {
  static bool ContainsText(Control parent,string text){if(parent.Text.Contains(text))return true;foreach(Control child in parent.Controls)if(ContainsText(child,text))return true;return false;}
  int checks=0;void Check(bool value,string message){if(!value)throw new Exception(message);checks++;}
  void SelfTest(){
+  // Never leave a synthetic Steam manifest in a real installation or its cache.
+  string qa=Path.Combine(Path.GetTempPath(),"F1RU-UI-"+Guid.NewGuid().ToString("N"));
+  NativeText.NoLinks(qa);
+  if(Directory.Exists(qa)||File.Exists(qa))throw new IOException("Test directory exists.");
+  Directory.CreateDirectory(qa);
+  try{RunSelfTest(qa);}
+  finally{
+   foreach(string rel in new[]{@"client-detection\steamapps\appmanifest_3059520.acf","variant-pref-test.txt"}){
+    string item=Path.Combine(qa,rel);
+    NativeText.NoLinks(item);
+    if(File.Exists(item))File.Delete(item);
+   }
+   foreach(string rel in new[]{@"client-detection\ea\_Installer",@"client-detection\ea",
+     @"client-detection\steamapps\common\F1 25\_Installer",@"client-detection\steamapps\common\F1 25",
+     @"client-detection\steamapps\common",@"client-detection\steamapps","client-detection",""}){
+    string dir=Path.Combine(qa,rel);
+    NativeText.NoLinks(dir);
+    if(Directory.Exists(dir)&&Directory.GetFileSystemEntries(dir).Length==0)Directory.Delete(dir,false);
+   }
+  }
+ }
+ void RunSelfTest(string qa){
   Check(testing&&!prepared&&detectedProfile==null&&!installed&&!ready.Checked,"startup folder never grants installation readiness");
   Check(saveReport!=null&&errorReport!=null&&saveReport.Text=="Сохранить отчёт"&&errorReport.Text=="Сохранить отчёт","report export available in log and error");
   ShowPage("care");Check(currentPage=="care"&&careRepair.Text=="Исправить проблемы"&&!autoProfiles.Checked,"care page local by default");ShowPage("install");
@@ -741,9 +859,12 @@ sealed partial class Launcher : Form {
   bool beforeReport=busy;SaveSupportReport();Check(busy==beforeReport&&!reportBusy,"preview never opens report dialog or exports");
   busy=true;RefreshControls();Check(!saveReport.Enabled&&!errorReport.Enabled,"report export disabled during operation");busy=false;RefreshControls();
   Check(!TextEngineBridge.Mutation("prepare")&&TextEngineBridge.Mutation("install")&&TextEngineBridge.Mutation("restore"),"text mutation privilege routing");
-  var textPrepare=TextEngineBridge.StartInfo(home,"prepare",Path.GetFullPath(home),"russian",null);Check(!textPrepare.UseShellExecute&&textPrepare.Verb==""&&textPrepare.RedirectStandardOutput,"prepare never requests elevation");
-  var textInstall=TextEngineBridge.StartInfo(home,"install",Path.GetFullPath(home),"russian",Path.Combine(Path.GetTempPath(),"result.json"));Check(textInstall.UseShellExecute&&textInstall.Verb=="runas"&&!textInstall.RedirectStandardOutput,"install requests explicit Windows consent");
-  Check(Path.IsPathRooted(textInstall.FileName)&&textInstall.FileName.EndsWith(@"WindowsPowerShell\v1.0\powershell.exe",StringComparison.OrdinalIgnoreCase),"text uses system PowerShell path");
+  Check(TextEngineBridge.StartInfo(home,"prepare",Path.GetFullPath(home),"russian",null)==null,"native inspection runs in process");
+  var textInstall=TextEngineBridge.StartInfo(home,"install",Path.GetFullPath(home),"russian",Guid.NewGuid().ToString("N"));
+  Check(textInstall.UseShellExecute&&textInstall.Verb=="runas"&&!textInstall.RedirectStandardOutput,"install requests Windows consent");
+  Check(textInstall.FileName==typeof(TextEngineBridge).Assembly.Location&&textInstall.Arguments.StartsWith("--text-commit install russian "),"text uses own native worker");
+  Check(TextEngineBridge.Commit(new[]{"--text-commit","prepare","russian",home,"bad"})==2,"inspection cannot run as a text commit");
+  Check(TextEngineBridge.Commit(new[]{"--text-commit","install","other",home,Guid.NewGuid().ToString("N")})==2,"commit rejects unknown variant");
   bool unknownTextAction=false;try{TextEngineBridge.Mutation("other");}catch(ArgumentException){unknownTextAction=true;}Check(unknownTextAction,"text rejects arbitrary actions");
   ApplyResult("install",1223,"ОШИБКА: Запрос Windows отменён.");Check(!prepared&&statusTitle.Text=="Запрос Windows отменён","cancel is not reported as access denied");
   ApplyResult("install",0,CurrentProfileLine);ApplyResult("restore",1223,"ОШИБКА: Запрос Windows отменён.");Check(installed&&prepared&&statusTitle.Text=="Запрос Windows отменён","cancel preserves known previous installation state");InvalidatePreparation();
@@ -779,7 +900,7 @@ sealed partial class Launcher : Form {
   Check(ParseSteamVoice("\"MountedConfig\" { \"language\" \"japanese\" }")=="","no guessing from mounted language");
   Check(ParseSteamVoice("\"UserConfig\" { \"language\" \"japanese\" }")=="japanese","Japanese detected");
   Check(ParseSteamVoice("broken")=="","malformed config");
-  string clientTest=Path.Combine(home,"evidence","client-detection");Directory.CreateDirectory(clientTest);
+  string clientTest=Path.Combine(qa,"client-detection");Directory.CreateDirectory(clientTest);
   string eaPath=Path.Combine(clientTest,"ea");Directory.CreateDirectory(Path.Combine(eaPath,"_Installer"));
   string steamPath=Path.Combine(clientTest,"steamapps","common","F1 25");Directory.CreateDirectory(Path.Combine(steamPath,"_Installer"));
   File.WriteAllText(Path.Combine(clientTest,"steamapps","appmanifest_3059520.acf"),"test");
@@ -795,7 +916,7 @@ sealed partial class Launcher : Form {
   Check(SelectedVoice=="english"&&translationHint.Text.Contains("Пилоты"),"variant independent from voice");
   Check(!checkUpdate.Enabled&&!applyUpdate.Enabled&&!installUpdate.Enabled,"standard updater does not replace original names");
   Check(translation.Bottom<translationHint.Top&&translationHint.Bottom<settingsVoice.Top,"translation controls do not overlap");
-  string prefs=Path.Combine(home,"evidence","variant-pref-test.txt");
+  string prefs=Path.Combine(qa,"variant-pref-test.txt");
   TranslationVariants.Save(prefs,TranslationVariants.OriginalNames);Check(TranslationVariants.Load(prefs)==TranslationVariants.OriginalNames,"variant preference roundtrip");
   TranslationVariants.Save(prefs,TranslationVariants.Russian);Check(TranslationVariants.Load(prefs)==TranslationVariants.Russian,"variant preference overwrite");
   File.WriteAllText(prefs,"unknown");Check(TranslationVariants.Load(prefs)==TranslationVariants.Russian,"invalid variant falls back");
@@ -862,6 +983,8 @@ sealed partial class Launcher : Form {
   catch(Exception ex){RecordFatal(ex);MessageBox.Show(StartupDiagnostics.Message(ex)+"\n\nДля диагностики после повторного запуска откройте «Журнал» → «Сохранить отчёт».","F1 25 на русском");return 1;}
  }
  static int RunApplication(string[] args){SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+  if(args.Length>0&&args[0]=="--text-commit")return TextEngineBridge.Commit(args);
+  if(args.Length>0&&args[0]=="--restore-original")return TextEngineBridge.RestoreOriginal(args);
   if(args.Length>0&&args[0]=="--engineer-commit")return EngineerVoicePanel.RunElevated(args);
   if(args.Length==2&&args[0]=="--catalog-self-test"){
    try{

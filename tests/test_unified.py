@@ -163,7 +163,7 @@ class Integration:
         return result
 
     def engine(self, label, action, fixture, variant='russian', expected=0, home=None):
-        return self.command(label, [PS, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        return self.command(label, [PS, '-NoProfile', '-File',
                                    (home or self.package) / 'Engine.ps1', '-Action', action,
                                    '-GamePath', fixture, '-Translation', variant, '-TestMode'], fixture, expected)
 

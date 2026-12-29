@@ -50,7 +50,7 @@ def validate_contract():
 def main():
  parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--skip-build',action='store_true');args=parser.parse_args()
  REPORTS.mkdir(parents=True,exist_ok=True);need(not EXE.exists(),'Preserve existing EXE; use a fresh checkout')
- if not args.skip_build:run('STAGE',[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'build.ps1','-PackageOnly'])
+ if not args.skip_build:run('STAGE',[PS,'-NoProfile','-File',ROOT/'build.ps1','-PackageOnly'])
  need((PACKAGE/'Launcher.exe').is_file(),'Package not staged');m=validate_contract();counts={};native=[]
  for flag,name,key,count in [('--self-test','UI','ui_checks',187),('--speech-self-test','SPEECH_UI','speech_ui_checks',48),('--max-voice-self-test','MAX_UI','max_ui_checks',36)]:
   _,text=hook(PACKAGE/'Launcher.exe',flag,'NATIVE_'+name);match=re.search(r'checks=(\d+)',text)
@@ -79,7 +79,7 @@ def main():
  library=compile_test('ReleaseDeepFixture',[patched]+[ROOT/name for name in SOURCES if name!='Launcher.cs'],'library')
  deep=compile_test('ReleaseDeepAudit',[TESTS/'DeepStateAudit.cs']);text=run('DEEP_STATE',[deep,library,REPORTS/'DEEP_STATE.txt'])
  need('DEEP_STATE_AUDIT checks=80 findings=0' in text,'Deep-state regression');counts['deep_state_checks']=80
- run('SINGLE_EXE_TRANSACTIONS',[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'single_exe/source/Test-SingleExe.ps1',
+ run('SINGLE_EXE_TRANSACTIONS',[PS,'-NoProfile','-File',ROOT/'single_exe/source/Test-SingleExe.ps1',
   '-PackageDirectory',PACKAGE,'-WorkDirectory',REPORTS/'single-exe-tests','-Version','0.32-ci','-UpdaterSourceDirectory',ROOT])
  single=read(REPORTS/'single-exe-tests/results/CI_RESULTS.json')
  need(single['status']=='PASS' and single['checks']==50 and single['rollbackCopyRestored'] and single['actualUpdaterIntegration'] and single['argumentForwarding'] and single['exitCodePropagation'],'Single-EXE transaction checks failed')
@@ -88,7 +88,7 @@ def main():
  (PACKAGE/'UI_VERIFICATION.txt').write_text('\n'.join(native)+'\nDeep-state80; footer390; profiles68; layout27; discovery/context results recorded by release CI.\nVisual screenshots and live game tests remain pending.\n',encoding='utf-8')
  names=[name for name in (ROOT/'.release/package-v0.32.txt').read_text(encoding='utf-8-sig').splitlines() if name]
  (PACKAGE/'SHA256SUMS.txt').write_text('\n'.join(digest(PACKAGE/name)+'  '+name for name in names if name!='SHA256SUMS.txt')+'\n',encoding='utf-8')
- run('SINGLE_EXE_BUILD',[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'single_exe/source/Build-SingleExe.ps1','-PackageDirectory',PACKAGE,'-OutputExe',EXE,'-Version',VERSION,'-AllowList',ROOT/'.release/package-v0.32.txt','-EnableTextUpdates'])
+ run('SINGLE_EXE_BUILD',[PS,'-NoProfile','-File',ROOT/'single_exe/source/Build-SingleExe.ps1','-PackageDirectory',PACKAGE,'-OutputExe',EXE,'-Version',VERSION,'-AllowList',ROOT/'.release/package-v0.32.txt','-EnableTextUpdates'])
  work=EXE.parent/(EXE.stem+'.build');receipt=read(work/'BUILD_RECEIPT.json');manifest=read(work/'bundle.json')
  need(receipt['status']=='PASS' and receipt['files']==50 and receipt['exeSha256']==digest(EXE),'Receipt mismatch')
  need(set(item['path'] for item in manifest['files'])==set(names),'Manifest/allowlist mismatch')

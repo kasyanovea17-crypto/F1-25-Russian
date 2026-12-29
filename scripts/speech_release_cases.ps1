@@ -37,7 +37,7 @@ function NewFixture([string]$Name){
  return [pscustomobject]@{root=$root;game=$game;xml=(Join-Path $audio 'speech_recognition.xml');registry=(Join-Path $root 'registry.json');originalHash=(Hash (Join-Path $audio 'speech_recognition.xml'));originalRegistry=($reg|ConvertTo-Json -Depth 20 -Compress)}
 }
 function Call($Fixture,[string]$Action,[string]$Fail='None',[string]$Package=$PackageRoot,[string]$Legacy=''){
- $arguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$engine,'-Action',$Action,'-GamePath',$Fixture.game,'-PackageRoot',$Package,'-FixtureRoot',$Fixture.root,'-FixtureFailPoint',$Fail)
+ $arguments=@('-NoProfile','-File',$engine,'-Action',$Action,'-GamePath',$Fixture.game,'-PackageRoot',$Package,'-FixtureRoot',$Fixture.root,'-FixtureFailPoint',$Fail)
  if($Legacy){$arguments+=@('-LegacyState',$Legacy)}
  $out=& $powershell @arguments 2>&1
  $exit=$LASTEXITCODE;$text=($out -join "`n")

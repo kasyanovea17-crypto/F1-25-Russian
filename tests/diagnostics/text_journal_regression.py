@@ -13,8 +13,11 @@ def main():
   ('native1223 existing UI result retained', 'Code=1223,DiagnosticError=ex' in source),
   ('wrapper logs original diagnostic exception', 'result.Output,result.DiagnosticError' in wrapper),
   ('catch preserves observed exit', 'End(operation,observedExit,"' in wrapper),
-  ('mutation exit captured before parse', bool(re.search(r'process\.WaitForExit\(\);observedExit=process\.ExitCode;SupportDiagnostics\.Stage\(operation,"result.validate"[^\n]+return ParseResult',source))),
-  ('read-only exit captured before return', 'process.WaitForExit();observedExit=process.ExitCode;return new Outcome' in source),
+  ('mutation exit captured before parse',bool(re.search(
+   r'process\.WaitForExit\(\);\s*observedExit=process\.ExitCode;\s*notify\("result.validate"[^\n]+\n\s*var outcome=ParseResult',source))),
+  ('native prepare exit captured before return',bool(re.search(
+   r'if\(!mutation\|\|Elevated\(\)\)\{\s*var direct=NativeText\.Run\(home,action,game,variant,notify\);\s*'
+   r'observedExit=direct.Code;\s*return direct;',source))),
  ]
  assert all(ok for _,ok in assertions),assertions
  body=r'''using System;using System.IO;using System.ComponentModel;

@@ -26,7 +26,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--skip-build',action='store_true');a=parser.parse_args()
     ps=Path(os.environ.get('WINDIR',r'C:\Windows'))/'System32/WindowsPowerShell/v1.0/powershell.exe'
     csc=Path(os.environ.get('WINDIR',r'C:\Windows'))/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    if not a.skip_build:run([ps,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'build.ps1'])
+    if not a.skip_build:run([ps,'-NoProfile','-File',ROOT/'build.ps1'])
     package=ROOT/'dist/F1_25_RU_v0.31';archive=ROOT/'dist/F1_25_RU_v0.31_package.zip';exe=ROOT/'dist/F1_25_RU_v0.31.exe'
     archive_result=verify(archive)
     reports=ROOT/'dist/ci';reports.mkdir(exist_ok=True)
@@ -37,7 +37,7 @@ def main():
         counts[key]=int(re.search(r'checks=(\d+)',text).group(1))
     run([exe,'--bundle-self-test',reports/'BUNDLE.json'])
     bundle=json.loads((reports/'BUNDLE.json').read_text('utf-8-sig'));assert bundle['status']=='PASS' and bundle['textUpdatesPreserved'] is True
-    run([ps,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'scripts/test_speech_release.ps1','-RepositoryRoot',ROOT,'-ReportPath',reports/'SPEECH_BACKEND.json'])
+    run([ps,'-NoProfile','-File',ROOT/'scripts/test_speech_release.ps1','-RepositoryRoot',ROOT,'-ReportPath',reports/'SPEECH_BACKEND.json'])
     speech=json.loads((reports/'SPEECH_BACKEND.json').read_text('utf-8-sig'));assert speech['status']=='PASS' and speech['count']==42,speech
     run([sys.executable,'-B',ROOT/'audio/test_patch.py','--report',reports/'MAX_PATCH.json'])
     patch=json.loads((reports/'MAX_PATCH.json').read_text());assert patch['status']=='PASS' and patch['checks']==2344
@@ -49,7 +49,7 @@ def main():
         fixture=temp/'updates';fixture.mkdir();parsed=LNG((package/'payload/language.lng').read_bytes());next_text=parsed.replace({'lng_tooltip_rewind':parsed.values['lng_tooltip_rewind']+' (test)'})
         (fixture/'next.lng').write_bytes(next_text);channel=json.loads((ROOT/'updates/stable.json').read_text('utf-8-sig'));channel.update(version='0.15.7',file='0.15.7/language.lng',sha256=hashlib.sha256(next_text).hexdigest(),bytes=len(next_text));(fixture/'channel.json').write_text(json.dumps(channel),encoding='utf-8')
         updater=run([temp/'UpdateTests.exe',fixture,package]);assert 'UPDATE_TEST_PASS checks=239' in updater
-    run([ps,'-NoProfile','-ExecutionPolicy','Bypass','-File',ROOT/'single_exe/source/Test-SingleExe.ps1','-PackageDirectory',ROOT/'dist/bundle-v0.31','-WorkDirectory',reports/'single-exe-tests','-Version','0.31-ci','-UpdaterSourceDirectory',ROOT])
+    run([ps,'-NoProfile','-File',ROOT/'single_exe/source/Test-SingleExe.ps1','-PackageDirectory',ROOT/'dist/bundle-v0.31','-WorkDirectory',reports/'single-exe-tests','-Version','0.31-ci','-UpdaterSourceDirectory',ROOT])
     single=json.loads((reports/'single-exe-tests/results/CI_RESULTS.json').read_text('utf-8-sig'));assert single['status']=='PASS' and single['checks']==50 and single['actualUpdaterIntegration'] is True
     result=dict(status='PASS',version='0.31',**counts,speech_tests=42,max_patch_checks=2344,profile_checks=44,updater_checks=239,single_exe_checks=50,single_exe_verified=True,actual_updater_integration=True,archive_checks=archive_result['checks'],files=archive_result['files'],sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),bytes=exe.stat().st_size,installed_game_written=False,registry_written=False)
     (ROOT/'dist/release-ci-result.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')

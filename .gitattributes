@@ -28,3 +28,5 @@ speech/ModelBootstrap.ps1 -text
 speech/commands.ru.json -text
 CatalogFeed.cs -text
 updates/*.signed -text
+NativeText.cs -text
+ROLLBACK.sh text eol=lf

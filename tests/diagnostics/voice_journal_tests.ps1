@@ -6,7 +6,8 @@ if([IO.Directory]::Exists($Output)){throw 'Preserve prior evidence.'}
 [void][IO.Directory]::CreateDirectory($Output)
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $exe=Join-Path $Output 'voice-journal-tests.exe'
-& $csc /nologo /utf8output /target:exe /platform:x64 /warn:4 /warnaserror+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ('/out:'+$exe) (Join-Path $Source 'SupportDiagnostics.cs') (Join-Path $Source 'MaxVoiceUI.cs') (Join-Path $Source 'SpeechUI.cs') (Join-Path $Source 'EngineerVoiceUI.cs') (Join-Path $Source 'EngineerRadio.cs') (Join-Path $Source 'EngineerBanks.cs') (Join-Path $Source 'EngineerDownload.cs') ('/resource:'+(Join-Path $Source 'assets/ink/engineer-radio.png')+',F1RU.EngineerRadio.png') (Join-Path $PSScriptRoot 'voice_journal_tests.cs')
+$sources=@(Get-Content -LiteralPath (Join-Path $Source '.release/package-v0.33.txt') | Where-Object {$_ -match '^[A-Za-z][A-Za-z0-9_]*\.cs$'} | ForEach-Object { Join-Path $Source $_ })
+& $csc /nologo /utf8output /target:exe /main:VoiceJournalTests /platform:x64 /warn:4 /warnaserror+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ('/out:'+$exe) @sources ('/resource:'+(Join-Path $Source 'assets/ink/engineer-radio.png')+',F1RU.EngineerRadio.png') (Join-Path $PSScriptRoot 'voice_journal_tests.cs')
 if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
 & $exe $Source (Join-Path $Output 'fixtures')
 exit $LASTEXITCODE

@@ -29,7 +29,7 @@ def main():
     windir = Path(os.environ.get('WINDIR', r'C:\Windows'))
     ps = windir / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     if not args.skip_build:
-        run([ps, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ROOT / 'build.ps1'])
+        run([ps, '-NoProfile', '-File', ROOT / 'build.ps1'])
     package = ROOT / 'dist/F1_25_RU_v0.30'
     archive = ROOT / 'dist/F1_25_RU_v0.30_text0.15.6.zip'
     result = verify(archive)

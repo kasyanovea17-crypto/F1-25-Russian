@@ -20,7 +20,7 @@ def main():
     core_only=a.output/'core-only-package';core_only.mkdir();shutil.copy2(script,core_only/'MaxVoice.ps1');shutil.copy2(a.source/'audio/MaxVoiceHost.ps1',core_only/'MaxVoiceHost.ps1')
     def call(f,action,exit_code,status,fail=None,package=None):
         root,game,bank=f
-        cmd=[str(ps),'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(script if package is None else package/'MaxVoice.ps1'),'-Action',action,'-GamePath',str(game),'-PackageRoot',str(a.source/'audio' if package is None else package),'-FixtureRoot',str(root)]
+        cmd=[str(ps),'-NoProfile','-NonInteractive','-File',str(script if package is None else package/'MaxVoice.ps1'),'-Action',action,'-GamePath',str(game),'-PackageRoot',str(a.source/'audio' if package is None else package),'-FixtureRoot',str(root)]
         if fail:cmd+=['-FixtureFailPoint',fail]
         result=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         output=result.stdout.decode('utf-8-sig').strip();data=json.loads(output)

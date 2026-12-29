@@ -9,13 +9,7 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 using System.IO.Compression;
 
-// Only drawing/launcher shell are stubbed. Voice backends and journal are production classes.
-static class Shape { public static GraphicsPath Round(Rectangle r,int n){var p=new GraphicsPath();p.AddRectangle(r);return p;} }
-sealed class UiButton : Button { public bool Primary; public int Glyph; }
-sealed partial class Launcher : Form {
- bool busy=false,testing=true; string home="",lastLog=""; TextBox path=new TextBox(),logBox=new TextBox();
- public Launcher(){speechButton=new Button();GC.KeepAlive(speechButton);GC.KeepAlive(lastLog);}
-}
+// Compile the current launcher classes; the fixture never opens the game.
 static class VoiceJournalTests {
  static int checks;
  static void Check(bool b,string why){if(!b)throw new Exception(why);checks++;}
@@ -41,7 +35,7 @@ static class VoiceJournalTests {
      if(action=="install"&&reports==1){
       host.BeginInvoke((Action)delegate{
        Check(!Directory.Exists(missing),"isolated fixture must be absent");
-       typeof(EngineerVoicePanel).GetMethod("Run",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(w,new object[]{"install",null});
+       typeof(EngineerVoicePanel).GetMethod("Run",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(w,new object[]{"install",null,0});
       });
      }else host.BeginInvoke((Action)host.Close);
     };

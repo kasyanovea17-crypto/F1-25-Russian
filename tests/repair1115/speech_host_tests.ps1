@@ -13,7 +13,7 @@ function CallHost([bool]$Existing){
  if($Existing){[IO.File]::WriteAllText($result,'PRESERVE_EXISTING_RESULT',$utf8)}
  $si=New-Object Diagnostics.ProcessStartInfo
  $si.FileName=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
- $si.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $Source 'speech\SpeechHost.ps1')+'" -Action status -GamePath "'+(Join-Path $Output 'missing-game')+'" -ResultPath "'+$result+'"'
+ $si.Arguments='-NoProfile -NonInteractive -File "'+(Join-Path $Source 'speech\SpeechHost.ps1')+'" -Action status -GamePath "'+(Join-Path $Output 'missing-game')+'" -ResultPath "'+$result+'"'
  $si.UseShellExecute=$false;$si.CreateNoWindow=$true;$si.RedirectStandardError=$true;$si.RedirectStandardOutput=$true
  $si.EnvironmentVariables['TEMP']=$Output;$si.EnvironmentVariables['TMP']=$Output
  $p=New-Object Diagnostics.Process;$p.StartInfo=$si

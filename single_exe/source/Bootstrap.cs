@@ -11,6 +11,11 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyFileVersion("0.33.2.10")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.33.2-r10")]
+[assembly: System.Reflection.AssemblyProduct("F1 25 на русском · Гараж")]
+
+
 internal static class Bootstrap {
  const string ArchiveResource="F1RU.Bundle.zip",ManifestResource="F1RU.Bundle.json";
  internal static Assembly ResourceAssembly=Assembly.GetExecutingAssembly();
@@ -72,23 +77,18 @@ internal static class Bootstrap {
   BundleRules.Need(currentManifest==BundleRules.HashFile(oldManifest)||currentManifest==BundleRules.HashFile(newManifest),"Текущее описание не принадлежит прерванному обновлению.");
   BundleRules.Need(currentLanguage==BundleRules.HashFile(oldLng)||currentLanguage==BundleRules.HashFile(newLng),"Текущий перевод не принадлежит прерванному обновлению.");
  }
- internal static string MissingFileMessage(string relative,string path){
-  return "Файл комплекта отсутствует: "+relative+"\nПуть: "+path+"\nПовторите запуск. Если EXE снова исчезает, проверьте журнал защиты Windows или антивируса.";
+ internal static string MissingFileMessage(string relative){
+  return "[PACKAGE_MISSING] Файл комплекта отсутствует: "+relative+
+   "\nЗапуск остановлен. Проверьте «Журнал защиты» Windows или журнал антивируса. Причина удаления неизвестна. Не восстанавливайте файл из карантина.";
  }
- internal static void ValidateDirectory(string directory,BundleManifest m){InspectDirectory(directory,m,false);}
- internal static List<BundleFile> InspectDirectory(string directory,BundleManifest m,bool allowMissingImmutable){
-  var missing=new List<BundleFile>();
+ internal static void ValidateDirectory(string directory,BundleManifest m){
   BundleRules.RealPath(directory);var expected=FileMap(m);long total=0;int count=0;
   foreach(var f in m.files){string path=BundleRules.Inside(directory,f.path);BundleRules.RealPath(path);FileAttributes attributes=0;bool absent=false;
    try{attributes=File.GetAttributes(path);}catch(FileNotFoundException){absent=true;}catch(DirectoryNotFoundException){absent=true;}
-   if(absent){
-    bool mutable=m.textUpdates&&(f.path=="manifest.json"||f.path=="payload/language.lng");
-    if(allowMissingImmutable&&!mutable){missing.Add(f);continue;}
-    throw new InvalidDataException(MissingFileMessage(f.path,path));
-   }
+   if(absent)throw new InvalidDataException(MissingFileMessage(f.path));
    BundleRules.Need((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))==0,"Вместо файла комплекта обнаружена папка или ссылка: "+f.path);
    if(m.textUpdates&&(f.path=="manifest.json"||f.path=="payload/language.lng"))continue;
-   BundleRules.Need(new FileInfo(path).Length==f.bytes&&BundleRules.HashFile(path)==f.sha256,"Файл комплекта изменён: "+f.path+". Существующие данные сохранены.");
+   BundleRules.Need(new FileInfo(path).Length==f.bytes&&BundleRules.HashFile(path)==f.sha256,"[PACKAGE_INTEGRITY] Файл комплекта изменён: "+f.path+". Существующие данные сохранены.");
   }
   foreach(string path in TreeFiles(directory)){
    BundleRules.RealPath(path);var info=new FileInfo(path);total=checked(total+info.Length);BundleRules.Need(++count<=8192&&total<=BundleRules.MaxTotalBytes*2,"Папка комплекта превышает предел.");
@@ -101,7 +101,6 @@ internal static class Bootstrap {
    if(File.Exists(Path.Combine(directory,"update-pending.json")))ValidatePending(directory,original,language);
    else ValidateTextPair(directory,Path.Combine(directory,"manifest.json"),Path.Combine(directory,"payload","language.lng"),original,language);
   }
-  return missing;
  }
  internal static IEnumerable<string> TreeFiles(string root){
   var directories=new Stack<string>();directories.Push(root);int count=0;
@@ -113,44 +112,63 @@ internal static class Bootstrap {
   string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);BundleRules.Need(!String.IsNullOrEmpty(local)&&Path.IsPathRooted(local),"Локальная папка пользователя недоступна.");
   string parent=Path.Combine(local,"Karsvein","F1RU","packages");BundleRules.RealPath(parent);Directory.CreateDirectory(parent);BundleRules.RealPath(parent);return parent;
  }
- internal static FileStream Acquire(string path){
-  BundleRules.RealPath(path);var timer=Stopwatch.StartNew();while(true){try{return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}catch(IOException){if(timer.Elapsed.TotalSeconds>=60)throw;Thread.Sleep(100);}}
+ // The pre-existing, versioned lock also records an earlier attempt. Creating
+ // it atomically distinguishes a first install from a missing whole package.
+ internal static FileStream Acquire(string path,out bool fresh){
+  var timer=Stopwatch.StartNew();
+  while(true){
+   BundleRules.RealPath(path);
+   try{
+    try{
+     fresh=true;
+     return new FileStream(path,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
+    }catch(IOException exists){
+     if(exists.HResult!=unchecked((int)0x80070050)&&exists.HResult!=unchecked((int)0x800700B7))throw;
+     fresh=false;
+     return new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None);
+    }
+   }catch(IOException error){
+    // Only sharing/lock violations are transient. Never retry a protection block.
+    if(StartupDiagnostics.Kind(error)!="locked"||timer.Elapsed.TotalSeconds>=60)throw;
+    Thread.Sleep(100);
+   }
+  }
  }
  internal static void DeleteStage(string directory,string parent){
   string full=Path.GetFullPath(directory),basePath=Path.GetFullPath(parent);BundleRules.Need(Path.GetDirectoryName(full).Equals(basePath,StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(Path.GetFileName(full),"\\A\\.stage-[a-f0-9]{32}\\z"),"Неверная временная папка.");
   if(!Directory.Exists(full))return;BundleRules.RealPath(full);foreach(string item in TreeFiles(full))BundleRules.RealPath(item);Directory.Delete(full,true);
  }
- // Recover only absent immutable files; reject any present mismatch before the first write.
+ // A missing entry may have been quarantined. An existing package is read-only
+ // during startup: never repair it, extract over it, or attempt a second launch.
  internal static void EnsureCache(string cache,BundleManifest m){
-  var missing=InspectDirectory(cache,m,true);if(missing.Count==0)return;
-  string parent=Path.GetDirectoryName(Path.GetFullPath(cache));BundleRules.RealPath(parent);
-  string stage=Path.Combine(parent,".stage-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(stage);
-  try{
-   using(var source=Resource(ArchiveResource))Extract(source,m,stage);ValidateDirectory(stage,m);
-   // Recheck after staging: text updates and existing files must still be valid.
-   missing=InspectDirectory(cache,m,true);
-   foreach(var file in missing){
-    string source=BundleRules.Inside(stage,file.path),target=BundleRules.Inside(cache,file.path);BundleRules.RealPath(target);
-    Directory.CreateDirectory(Path.GetDirectoryName(target));BundleRules.RealPath(target);
-    // Move has no overwrite mode: a concurrent appearance is an error, never a replacement.
-    File.Move(source,target);
-    BundleRules.Need(File.Exists(target),MissingFileMessage(file.path,target));
-    BundleRules.Need(new FileInfo(target).Length==file.bytes&&BundleRules.HashFile(target)==file.sha256,"Восстановленный файл комплекта не прошёл проверку: "+file.path);
-   }
-   ValidateDirectory(cache,m);
-  }finally{DeleteStage(stage,parent);}
+  ValidateDirectory(cache,m);
  }
- internal static string Prepare(BundleManifest m){
-  string parent=CacheParent(),name=m.version+"-"+m.archiveSha256,cache=Path.Combine(parent,name);BundleRules.RealPath(cache);
-  using(var gate=Acquire(Path.Combine(parent,name+".lock"))){
-   if(Directory.Exists(cache)){EnsureCache(cache,m);return cache;}
+ internal static string Prepare(BundleManifest m){return PrepareAt(CacheParent(),m);}
+ internal static string PrepareAt(string parent,BundleManifest m){
+  BundleRules.RealPath(parent);
+  string name=m.version+"-"+m.archiveSha256;
+  string cache=BundleRules.Inside(parent,name);
+  bool fresh;
+  using(var gate=Acquire(BundleRules.Inside(parent,name+".lock"),out fresh)){
+   BundleRules.RealPath(cache);
+   bool absent=false;
+   try{
+    FileAttributes attrs=File.GetAttributes(cache);
+    BundleRules.Need((attrs&(FileAttributes.Directory|FileAttributes.ReparsePoint))==FileAttributes.Directory,
+     "[PACKAGE_INTEGRITY] Вместо папки комплекта найден файл или ссылка.");
+   }catch(FileNotFoundException){absent=true;}catch(DirectoryNotFoundException){absent=true;}
+   if(!absent){EnsureCache(cache,m);return cache;}
+   BundleRules.Need(fresh,"[PACKAGE_MISSING] Папка ранее открытого комплекта отсутствует или распаковка была прервана. "+
+    "Повторная распаковка остановлена. Проверьте «Журнал защиты» и обратитесь к разработчику. Не возвращайте файлы из карантина.");
    string stage=Path.Combine(parent,".stage-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(stage);
-   try{using(var source=Resource(ArchiveResource))Extract(source,m,stage);ValidateDirectory(stage,m);Directory.Move(stage,cache);ValidateDirectory(cache,m);return cache;}
-   finally{DeleteStage(stage,parent);}
+   try{
+    using(var source=Resource(ArchiveResource))Extract(source,m,stage);
+    ValidateDirectory(stage,m);Directory.Move(stage,cache);ValidateDirectory(cache,m);return cache;
+   }finally{DeleteStage(stage,parent);}
   }
  }
  internal static int Launch(string cache,BundleManifest m,string[] args){
-  string entry=BundleRules.Inside(cache,m.entryPoint);BundleRules.RealPath(entry);BundleRules.Need(BundleRules.HashFile(entry)==m.files.Single(f=>f.path==m.entryPoint).sha256,"Лаунчер изменён перед запуском.");
+  string entry=BundleRules.Inside(cache,m.entryPoint);BundleRules.RealPath(entry);BundleRules.Need(BundleRules.HashFile(entry)==m.files.Single(f=>f.path==m.entryPoint).sha256,"[PACKAGE_INTEGRITY] Лаунчер изменён перед запуском.");
   string arguments=String.Join(" ",args.Select(BundleRules.Quote).ToArray());var start=new ProcessStartInfo(entry,arguments){WorkingDirectory=cache,UseShellExecute=false,CreateNoWindow=args.Length>0,WindowStyle=args.Length>0?ProcessWindowStyle.Hidden:ProcessWindowStyle.Normal};
   start.EnvironmentVariables["F1RU_SINGLE_EXE"]="1";start.EnvironmentVariables["F1RU_BUNDLE_VERSION"]=m.version;
   // Diagnostic metadata only; the child checks this against its own cache directory.
@@ -159,13 +177,18 @@ internal static class Bootstrap {
   using(var process=Process.Start(start)){BundleRules.Need(process!=null,"Процесс лаунчера не создан.");process.WaitForExit();return process.ExitCode;}
  }
  [STAThread]internal static int Main(string[] args){
-  bool test=args.Length==2&&args[0]=="--bundle-self-test";try{
-   BundleManifest m=Manifest();string cache=Prepare(m);
+  bool test=args.Length==2&&args[0]=="--bundle-self-test";
+  string stage="Проверка встроенного описания";
+  try{
+   BundleManifest m=Manifest();
+   stage="Подготовка и проверка комплекта";
+   string cache=Prepare(m);
    if(test){string report=Path.GetFullPath(args[1]);BundleRules.RealPath(report);File.WriteAllText(report,BundleRules.Json.Serialize(new{status="PASS",version=m.version,cache=cache,files=m.files.Length,totalBytes=m.totalBytes,archiveSha256=m.archiveSha256,gameModified=false,registryModified=false,textUpdatesPreserved=m.textUpdates}),new UTF8Encoding(false));return 0;}
+   stage="Запуск Launcher.exe";
    return Launch(cache,m,args);
   }catch(Exception ex){
    if(test){try{File.WriteAllText(Path.GetFullPath(args[1]),BundleRules.Json.Serialize(new{status="FAIL",error=ex.ToString(),gameModified=false,registryModified=false}),new UTF8Encoding(false));}catch(IOException){}catch(UnauthorizedAccessException){}}
-   else if(args.Length==0)MessageBox.Show("Операция не завершена. Существующие файлы сохранены.\n\n"+StartupDiagnostics.Message(ex),"F1 25 на русском",MessageBoxButtons.OK,MessageBoxIcon.Error);
+   else if(args.Length==0)MessageBox.Show("Операция остановлена. Этап: "+stage+".\n\n"+StartupDiagnostics.Message(ex),"F1 25 на русском",MessageBoxButtons.OK,MessageBoxIcon.Error);
    try{Console.Error.WriteLine(ex);}catch(IOException){}return 1;
   }
  }

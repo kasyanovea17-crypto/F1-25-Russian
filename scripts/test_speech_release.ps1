@@ -70,7 +70,7 @@ try{
  $engine=Join-Path $runtime 'SpeechEngine.ps1';[IO.File]::WriteAllText($engine,$engineText,(New-Object Text.UTF8Encoding($true)))
  $caseReport=Join-Path $root 'cases.json'
  $powershell=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
- & $powershell -NoProfile -ExecutionPolicy Bypass -File $cases -PackageRoot $fixturePackage -EnginePath $engine -PreviousPackageRoot $oldPackage -RunRoot (Join-Path $root 'fixtures') -ReportPath $caseReport
+ & $powershell -NoProfile -File $cases -PackageRoot $fixturePackage -EnginePath $engine -PreviousPackageRoot $oldPackage -RunRoot (Join-Path $root 'fixtures') -ReportPath $caseReport
  $exit=$LASTEXITCODE
  if($exit -ne 0){throw ('Synthetic backend tests failed; exit '+$exit)}
  $result=Get-Content -LiteralPath $caseReport -Raw -Encoding UTF8|ConvertFrom-Json

@@ -23,7 +23,7 @@ function WriteTestEnvelope([string]$dest,[int]$sequence,[string[]]$rows) {
 $records=New-Object 'System.Collections.Generic.List[object]'
 function RunCase([string]$name,[string]$action,[string]$variant,[int]$expected,[string]$marker){
  $ps=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
- $log=(& $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $testHome 'Engine.ps1') -GamePath $game -TestMode -Action $action -Translation $variant|Out-String)
+ $log=(& $ps -NoProfile -NonInteractive -File (Join-Path $testHome 'Engine.ps1') -GamePath $game -TestMode -Action $action -Translation $variant|Out-String)
  $code=$LASTEXITCODE;$records.Add(@{case=$name;action=$action;variant=$variant;exitStatus=$code;output=$log.Trim()})
  if($code -ne $expected -or !$log.Contains($marker) -or ($expected -eq 0 -and !$log.Contains('CATALOG_PROFILE platform=ea template=1.27 source=signed'))){throw ('Case failed: '+$name+'; '+$log)}
  Write-Output ($name+' exit='+$code+' expected='+$expected)
@@ -57,7 +57,7 @@ try{
  [IO.File]::WriteAllText($refreshScript,'param([string]$LocalHome);$ErrorActionPreference="Stop";[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false);Add-Type -Path (Join-Path $LocalHome "CatalogFeed.cs");[CatalogFeed]::Refresh($LocalHome)',(New-Object Text.UTF8Encoding($true)))
  function RefreshCase([string]$n,[string]$working,[string]$expected){
   $ps=Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe'
-  $log=(& $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $refreshScript -LocalHome $working | Out-String).Trim()
+  $log=(& $ps -NoProfile -NonInteractive -File $refreshScript -LocalHome $working | Out-String).Trim()
   $rc=$LASTEXITCODE;if($rc -ne 0 -or $log -notlike $expected){throw ($n+': '+$log)}
   $records.Add(@{case=$n;action='local signed inbox refresh';exitStatus=$rc;output=$log});Write-Output ($n+' '+$log)
  }

@@ -111,7 +111,7 @@ sealed class MaxVoiceWindow : Form {
   var b=new StringBuilder("\"");int slashes=0;foreach(char c in value){if(c=='\\'){slashes++;continue;}if(c=='\"'){b.Append('\\',slashes*2+1);b.Append(c);}else{b.Append('\\',slashes);b.Append(c);}slashes=0;}b.Append('\\',slashes*2);return b.Append('"').ToString();
  }
  static string PowerShell64(){return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),Environment.Is64BitOperatingSystem&&!Environment.Is64BitProcess?"Sysnative":"System32","WindowsPowerShell","v1.0","powershell.exe");}
- internal static string Arguments(string host,string action,string gamePath,string result){if(action!="status"&&action!="verify"&&!IsMutation(action))throw new ArgumentException("Неизвестная операция.");if(!Path.IsPathRooted(gamePath)||gamePath.IndexOf('"')>=0)throw new ArgumentException("Нужен полный путь к игре.");return "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+Quote(host)+" -Action "+action+" -GamePath "+Quote(Path.GetFullPath(gamePath))+" -ResultPath "+Quote(result);}
+ internal static string Arguments(string host,string action,string gamePath,string result){if(action!="status"&&action!="verify"&&!IsMutation(action))throw new ArgumentException("Неизвестная операция.");if(!Path.IsPathRooted(gamePath)||gamePath.IndexOf('"')>=0)throw new ArgumentException("Нужен полный путь к игре.");return "-NoProfile -NonInteractive -File "+Quote(host)+" -Action "+action+" -GamePath "+Quote(Path.GetFullPath(gamePath))+" -ResultPath "+Quote(result);}
  sealed class RuntimeLease:IDisposable {
   readonly List<FileStream> streams=new List<FileStream>();
   static readonly string[,] Pins=new string[,] {
@@ -133,7 +133,7 @@ sealed class MaxVoiceWindow : Form {
     var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);streams.Add(stream);
     if(stream.Length<=0||stream.Length>67108864)throw new IOException("Размер файла аудиомодуля не прошёл проверку.");
     string hash;using(var h=System.Security.Cryptography.SHA256.Create())hash=BitConverter.ToString(h.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
-    if(hash!=Pins[n,1])throw new IOException("Файл аудиомодуля изменён. Переоткройте исходный EXE лаунчера: "+Path.GetFileName(path));stream.Position=0;
+    if(hash!=Pins[n,1])throw new IOException("[PACKAGE_INTEGRITY] Файл аудиомодуля изменён. Операция остановлена. Файл: "+Path.GetFileName(path));stream.Position=0;
    }
   }catch{Dispose();throw;}}
   public void Dispose(){foreach(var stream in streams)stream.Dispose();streams.Clear();}
@@ -150,15 +150,25 @@ sealed class MaxVoiceWindow : Form {
   try{
    SupportDiagnostics.Stage(operation,"runtime-validation","Проверка файлов модуля перед запуском.");
    lease=new RuntimeLease(packageHome,action);
-   string host=Path.Combine(packageHome,"audio","MaxVoiceHost.ps1");if(!File.Exists(host)||(File.GetAttributes(host)&FileAttributes.ReparsePoint)!=0)throw new IOException("Отсутствует аудиомодуль. Запустите полный EXE лаунчера заново.");
+   string host=Path.Combine(packageHome,"audio","MaxVoiceHost.ps1");if(!File.Exists(host)||(File.GetAttributes(host)&FileAttributes.ReparsePoint)!=0)throw new IOException("[PACKAGE_MISSING] Аудиомодуль отсутствует или является ссылкой. Проверьте «Журнал защиты».");
    SupportDiagnostics.Stage(operation,"temporary-result","Подготовка отдельного файла результата.");
    string temp=Path.GetFullPath(Path.GetTempPath());if((File.GetAttributes(temp)&FileAttributes.ReparsePoint)!=0)throw new IOException("Временная папка является ссылкой.");
    owned=Path.Combine(temp,"F1RU-MaxVoice-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(owned);string result=Path.Combine(owned,"result.json");
    var start=new ProcessStartInfo(PowerShell64(),Arguments(host,action,gamePath,result)){UseShellExecute=IsMutation(action),CreateNoWindow=!IsMutation(action),WindowStyle=ProcessWindowStyle.Hidden};if(IsMutation(action))start.Verb="runas";
+   // Windows consent uses ShellExecute and cannot redirect stderr.
+   if(!start.UseShellExecute)start.RedirectStandardError=true;
    SupportDiagnostics.Stage(operation,"host-launch",IsMutation(action)?"Запуск с подтверждением Windows.":"Запуск проверки без повышения прав.");
-   using(var process=Process.Start(start)){if(process==null)throw new IOException("Windows не вернула процесс настройки.");SupportDiagnostics.Stage(operation,"host-wait","Модуль запущен; ожидается завершение.");process.WaitForExit();exit=process.ExitCode;}
+   using(var process=Process.Start(start)){
+    if(process==null)throw new IOException("Windows не вернула процесс настройки.");
+    var error=start.RedirectStandardError?process.StandardError.ReadToEndAsync():null;
+    SupportDiagnostics.Stage(operation,"host-wait","Модуль запущен; ожидается завершение.");
+    process.WaitForExit();exit=process.ExitCode;
+    string security=SupportDiagnostics.ScriptSecurity(exit,error==null?null:error.Result);
+    if(security.Length!=0)throw new IOException(security);
+   }
    SupportDiagnostics.Stage(operation,"result-validation","Код завершения модуля: "+exit);
-   if(!File.Exists(result)||(File.GetAttributes(result)&FileAttributes.ReparsePoint)!=0||new FileInfo(result).Length>262144)throw new IOException("Аудиомодуль не записал проверяемый результат. Код: "+exit);
+   if(!File.Exists(result))throw new IOException(SupportDiagnostics.MissingResult(exit));
+   if((File.GetAttributes(result)&FileAttributes.ReparsePoint)!=0||new FileInfo(result).Length>262144)throw new IOException("Неверный файл результата аудиомодуля.");
    raw=File.ReadAllText(result,Encoding.UTF8);ValidateCompletion(raw,exit);SupportDiagnostics.End(operation,exit,raw,null);return raw;
   }catch(Exception ex){SupportDiagnostics.End(operation,exit,raw,ex);throw;}
   finally{if(lease!=null)lease.Dispose();if(owned!=null)Cleanup(owned);}
@@ -166,7 +176,7 @@ sealed class MaxVoiceWindow : Form {
  internal static void Cleanup(string directory){
   try{string parent=Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);string path=Path.GetFullPath(directory);string name=Path.GetFileName(path);const string prefix="F1RU-MaxVoice-";Guid id;if(!String.Equals(Path.GetDirectoryName(path),parent,StringComparison.OrdinalIgnoreCase)||!name.StartsWith(prefix,StringComparison.Ordinal)||!Guid.TryParseExact(name.Substring(prefix.Length),"N",out id)||!Directory.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return;string result=Path.Combine(path,"result.json");if(File.Exists(result)&&(File.GetAttributes(result)&FileAttributes.ReparsePoint)==0)File.Delete(result);if(Directory.GetFileSystemEntries(path).Length==0)Directory.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}
  }
- void Run(string action){if(busy||readOnly)return;busy=true;RefreshButtons();description.Text=IsMutation(action)?"Подтвердите запрос Windows и дождитесь завершения. Игра автоматически не закрывается.":"Проверяем аудиофайлы без установки…";description.AccessibleDescription=description.Text;ThreadPool.QueueUserWorkItem(delegate{string raw=null,error=null;MaxVoiceState value=null;try{raw=Execute(home,action,game);value=MaxVoiceState.Parse(raw);}catch(Win32Exception ex){error=ex.NativeErrorCode==1223?"Запрос Windows отменён; установка не началась.":ex.Message;}catch(Exception ex){error=ex.Message;}if(!IsDisposed)try{BeginInvoke((Action)delegate{busy=false;if(value!=null)Apply(value,raw);else{state=null;stateHeading.Text="Проверка не завершена";stateMarker.BackColor=WarningColor;description.Text=error;description.AccessibleDescription=error;details.Text=error;RefreshButtons();}});}catch(InvalidOperationException){}});}
+ void Run(string action){if(busy||readOnly)return;busy=true;RefreshButtons();description.Text=IsMutation(action)?"Подтвердите запрос Windows и дождитесь завершения. Игра автоматически не закрывается.":"Проверяем аудиофайлы без установки…";description.AccessibleDescription=description.Text;ThreadPool.QueueUserWorkItem(delegate{string raw=null,error=null;MaxVoiceState value=null;try{raw=Execute(home,action,game);value=MaxVoiceState.Parse(raw);}catch(Win32Exception ex){error=ex.NativeErrorCode==1223?"Запрос Windows отменён; установка не началась.":SupportDiagnostics.HostError(ex);}catch(Exception ex){error=SupportDiagnostics.HostError(ex);}if(!IsDisposed)try{BeginInvoke((Action)delegate{busy=false;if(value!=null)Apply(value,raw);else{state=null;stateHeading.Text="Проверка не завершена";stateMarker.BackColor=WarningColor;description.Text=error;description.AccessibleDescription=error;details.Text=error;RefreshButtons();}});}catch(InvalidOperationException){}});}
  protected override void OnFormClosing(FormClosingEventArgs e){if(busy){e.Cancel=true;return;}base.OnFormClosing(e);}
  public static int SelfTest(string home,string resultPath){
   int checks=0;var report=new StringBuilder();try{

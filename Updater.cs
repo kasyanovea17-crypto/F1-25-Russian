@@ -269,7 +269,7 @@ static class Updates {
    Require(Hash(Payload(home))==Field(old,"lng")&&Hash(descriptor)==Hash(Path.Combine(dir,"old.json")),
         "Не удалось подтвердить возврат прежнего перевода.");
    // If an installed game had been updated before a crash, explicitly reinstall
-   // the previous text. Factory backups remain untouched by Engine.ps1.
+   // the previous text. The native text installer preserves the original backup.
    string game=Field(journal,"game");if(Convert.ToBoolean(journal["install"]))engine(home,game);
    File.Delete(p);return "RECOVERY PASS; предыдущий пакет восстановлен.";
   }

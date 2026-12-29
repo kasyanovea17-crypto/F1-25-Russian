@@ -7,10 +7,18 @@ class PrepareBridgeTests {
   string source=Path.GetFullPath(args[0]),work=Path.GetFullPath(args[1]);if(Directory.Exists(work))throw new Exception("Fresh fixture required");Directory.CreateDirectory(work);
   Check(!TextEngineBridge.Mutation("prepare")&&TextEngineBridge.Mutation("install")&&TextEngineBridge.Mutation("restore"),"mutation matrix");
   bool bad=false;try{TextEngineBridge.Mutation("arbitrary");}catch(ArgumentException){bad=true;}Check(bad,"action allowlist");
-  var read=TextEngineBridge.StartInfo(work,"prepare",work,"russian",null);Check(!read.UseShellExecute&&read.Verb==""&&read.RedirectStandardOutput&&read.CreateNoWindow,"prepare no elevation");
-  foreach(string action in new[]{"install","restore"}){var start=TextEngineBridge.StartInfo(work,action,work,"russian",Path.Combine(work,"result.json"));Check(start.UseShellExecute&&start.Verb=="runas"&&!start.RedirectStandardOutput,"consent "+action);Check(Path.IsPathRooted(start.FileName)&&start.FileName==TextEngineBridge.SystemPowerShell(),"system executable "+action);}
-  bad=false;try{TextEngineBridge.StartInfo(work,"install",work,"unknown",Path.Combine(work,"result.json"));}catch(ArgumentException){bad=true;}Check(bad,"variant rejected");
-  bad=false;try{TextEngineBridge.StartInfo(work,"install",work+"\"bad","russian",Path.Combine(work,"result.json"));}catch(ArgumentException){bad=true;}Check(bad,"argument injection rejected");
+  var read=TextEngineBridge.StartInfo(work,"prepare",work,"russian",null);Check(read==null,"prepare never spawns a child");
+  string binary=typeof(TextEngineBridge).Assembly.Location, package=Path.GetDirectoryName(binary), id=Guid.NewGuid().ToString("N");
+  foreach(string action in new[]{"install","restore"}){
+   var start=TextEngineBridge.StartInfo(package,action,work,"russian",id);
+   Check(start.UseShellExecute&&start.Verb=="runas"&&!start.RedirectStandardOutput,"consent "+action);
+   Check(Path.IsPathRooted(start.FileName)&&start.FileName==binary&&start.Arguments.StartsWith("--text-commit "+action+" russian "),"same native process "+action);
+  }
+  bad=false;try{TextEngineBridge.StartInfo(package,"install",work,"unknown",id);}catch(ArgumentException){bad=true;}Check(bad,"variant rejected");
+  Reject(()=>TextEngineBridge.StartInfo(package,"install",work+"\"bad","russian",id),"argument injection rejected");
+  bad=false;try{TextEngineBridge.StartInfo(package,"restore",work,"russian",Path.Combine(work,"result.json"));}catch(ArgumentException){bad=true;}Check(bad,"arbitrary result path rejected");
+  Check(TextEngineBridge.Commit(new[]{"--text-commit","remove","russian",work,id})==2,"commit verb rejected");
+  Check(TextEngineBridge.Commit(new[]{"--text-commit","restore","russian",work,id,"more"})==2,"commit extra parameter rejected");
   string result=Path.Combine(work,"result.json");
   Write(result,"install",work,0,"PROFILE game=1.26 records=56134 text=0.15.6 channel=stable\r\nINSTALL PASS; fixture");Check(TextEngineBridge.ParseResult(result,"install",work,"russian",0).Code==0,"success correlated");
   Reject(()=>TextEngineBridge.ParseResult(result,"restore",work,"russian",0),"wrong action rejected");
@@ -24,14 +32,16 @@ class PrepareBridgeTests {
   Write(result,"install",work,0,"INSTALL PASS; fixture");string validJson=File.ReadAllText(result);File.WriteAllText(result,validJson.Replace("\"exitCode\":0","\"exitCode\":\"0\""));Reject(()=>TextEngineBridge.ParseResult(result,"install",work,"russian",0),"exit code string rejected");
   File.WriteAllText(result,validJson.Replace("\"output\":\"INSTALL PASS; fixture\"","\"output\":42"));Reject(()=>TextEngineBridge.ParseResult(result,"install",work,"russian",0),"output number rejected");
   File.Delete(result);
-  File.Copy(Path.Combine(source,"Engine.ps1"),Path.Combine(work,"Engine.ps1"));File.Copy(Path.Combine(source,"Compatibility.cs"),Path.Combine(work,"Compatibility.cs"));Directory.CreateDirectory(Path.Combine(work,"payload"));
+  File.Copy(Path.Combine(source,"NativeText.cs"),Path.Combine(work,"NativeText.cs"));File.Copy(Path.Combine(source,"Compatibility.cs"),Path.Combine(work,"Compatibility.cs"));Directory.CreateDirectory(Path.Combine(work,"payload"));
+  Directory.CreateDirectory(Path.Combine(work,"updates"));
+  foreach(string item in new[]{"CatalogFeed.cs","updates/catalog-seed.signed"})File.Copy(Path.Combine(source,item),Path.Combine(work,item));
   var manifest=Updates.Read(Path.Combine(source,"manifest.base.json"));var payload=(Dictionary<string,object>)manifest["payload"];
   foreach(var item in payload)File.Copy(Path.Combine(source,"payload",item.Key),Path.Combine(work,"payload",item.Key));
   string manifestPath=Path.Combine(work,"manifest.json");File.WriteAllText(manifestPath,new JavaScriptSerializer().Serialize(manifest));string originalManifest=File.ReadAllText(manifestPath);
   using(var lease=new TextEngineBridge.RuntimeLease(work)){
-   foreach(string name in new[]{"Engine.ps1","Compatibility.cs","manifest.json",@"payload\language.lng"}){bool denied=false;try{using(var stream=new FileStream(Path.Combine(work,name),FileMode.Open,FileAccess.Write,FileShare.ReadWrite)){} }catch(IOException){denied=true;}Check(denied,"held through operation "+name);Check(File.ReadAllBytes(Path.Combine(work,name)).Length>0,"child may read "+name);}
+   foreach(string name in new[]{"NativeText.cs","Compatibility.cs","manifest.json",@"payload\language.lng"}){bool denied=false;try{using(var stream=new FileStream(Path.Combine(work,name),FileMode.Open,FileAccess.Write,FileShare.ReadWrite)){} }catch(IOException){denied=true;}Check(denied,"held through operation "+name);Check(File.ReadAllBytes(Path.Combine(work,name)).Length>0,"child may read "+name);}
   }
-  string engine=Path.Combine(work,"Engine.ps1");byte[] original=File.ReadAllBytes(engine);File.AppendAllText(engine,"\n# modified fixture");bad=false;try{using(var lease=new TextEngineBridge.RuntimeLease(work)){} }catch(IOException){bad=true;}Check(bad,"changed immutable script rejected");File.WriteAllBytes(engine,original);
+  string engine=Path.Combine(work,"NativeText.cs");byte[] original=File.ReadAllBytes(engine);File.AppendAllText(engine,"\n# modified fixture");bad=false;try{using(var lease=new TextEngineBridge.RuntimeLease(work)){} }catch(IOException){bad=true;}Check(bad,"changed immutable script rejected");File.WriteAllBytes(engine,original);
   string language=Path.Combine(work,"payload","language.lng"),fixedFont=Path.Combine(work,"payload","fonts_russian.erp");byte[] languageBytes=File.ReadAllBytes(language),fontBytes=File.ReadAllBytes(fixedFont);
   File.WriteAllText(language,"changed");Reject(()=>{using(var lease=new TextEngineBridge.RuntimeLease(work)){}},"changed payload rejected");File.WriteAllBytes(language,languageBytes);
   // A matching forged payload hash must not authenticate altered fixed assets.

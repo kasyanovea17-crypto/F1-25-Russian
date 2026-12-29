@@ -38,14 +38,17 @@ try{
  if($Action -eq 'model'){$script=Join-Path $PSScriptRoot 'ModelBootstrap.ps1';$extra=' -Action install'}
  if($Action -eq 'migrate'){$extra+=' -LegacyState '+(Quote $LegacyState)}
  $si=New-Object Diagnostics.ProcessStartInfo
- $si.FileName=$ps;$si.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File '+(Quote $script)+$extra
+ $si.FileName=$ps;$si.Arguments='-NoProfile -NonInteractive -File '+(Quote $script)+$extra
  $si.UseShellExecute=$false;$si.CreateNoWindow=$true;$si.RedirectStandardOutput=$true;$si.RedirectStandardError=$true;$si.StandardOutputEncoding=$utf8;$si.StandardErrorEncoding=$utf8
  $process=New-Object Diagnostics.Process;$process.StartInfo=$si
  try{
   if(-not $process.Start()){throw 'Speech process did not start.'}
   $errorTask=$process.StandardError.ReadToEndAsync();$text=$process.StandardOutput.ReadToEnd();$process.WaitForExit();$err=$errorTask.Result;$exit=$process.ExitCode
  }finally{$process.Dispose()}
- if($text.Length -gt 131072 -or [string]::IsNullOrWhiteSpace($text)){throw ('Speech engine returned no valid response. '+$err)}
+ if($exit -ne 0 -and $err -match '\b(?:PSSecurityException|ScriptContainedMaliciousContent)\b'){
+  throw '[SCRIPT_SECURITY] PowerShell остановил сценарий. Проверьте уведомления защиты. Не меняйте настройки безопасности.'
+ }
+ if($text.Length -gt 131072 -or [string]::IsNullOrWhiteSpace($text)){throw '[SCRIPT_NO_RESULT] Модуль не вернул корректный ответ. Причина не установлена.'}
  $j=$text|ConvertFrom-Json
  if(-not ($j.PSObject.Properties.Name -contains 'status') -or -not ($j.PSObject.Properties.Name -contains 'message')){throw 'Invalid speech response.'}
 }catch{

@@ -24,7 +24,7 @@ Need ($names.Count-ge50-and$names.Count-le4096) 'Expected the reviewed Ink launc
 # The 7,218-clip ZIP is an optional download. Never ship legacy replacements,
 # loose audio banks, or a second copy of an archive in the launcher payload.
 $expectedSources=@(
- 'Compatibility.cs','GameLocation.cs','GameTextProfiles.cs','LaunchContext.cs','Launcher.cs',
+ 'Compatibility.cs','NativeText.cs','GameLocation.cs','GameTextProfiles.cs','LaunchContext.cs','Launcher.cs',
  'MaxVoiceUI.cs','SpeechUI.cs','TranslationVariants.cs','Updater.cs','StartupDiagnostics.cs',
  'EngineerVoiceUI.cs','EngineerRadio.cs','EngineerBanks.cs','EngineerDownload.cs','InkHome.cs','InkMovie.cs','PitStop.cs','PitBoard.cs',
  'SupportDiagnostics.cs','CatalogFeed.cs','PackFeed.cs','RaceMotion.cs','GrandPrix.cs','GarageChecks.cs','GarageMotion.cs','Garage.cs','GaragePaint.cs','TeamRadio.cs','Resumable.cs'

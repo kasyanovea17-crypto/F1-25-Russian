@@ -1,4 +1,4 @@
-"""Exercise current bootstrap recovery and startup errors with synthetic resources only."""
+"""Exercise read-only validation of existing caches and startup errors with synthetic resources only."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -113,9 +113,31 @@ def main():
     run(common + ['/out:' + str(diagnostic_exe), diagnostics, diagnostic_test])
     output = run([diagnostic_exe]).stdout
     assert output.strip() == 'STARTUP_DIAGNOSTICS_PASS checks=20 filesystem_writes=0 protection_changes=0'
-    report = dict(status='PASS', checks=recovery_result['checks'] + 20,
+    # Compile only the diagnostics for these checks, not the product.
+    protection_test = ROOT / 'tests/diagnostics/ProtectionFlowTests.cs'
+    protection_exe = work / 'ProtectionFlowTests.exe'
+    support = ROOT / 'SupportDiagnostics.cs'
+    run(common + ['/reference:System.Web.Extensions.dll', '/reference:System.IO.Compression.dll',
+                  '/reference:System.IO.Compression.FileSystem.dll', '/out:' + str(protection_exe),
+                  diagnostics, support, protection_test])
+    security = run([protection_exe, work / 'protection']).stdout.strip()
+    if not security.startswith('PROTECTION_FLOW_PASS checks='):
+        raise RuntimeError('Missing protection test result')
+    n = int(security.split('=')[-1])
+    if n < 30:
+        raise RuntimeError('Insufficient coverage of blocked launches')
+    entry_points = [ROOT / name for name in ('Launcher.cs', 'SpeechUI.cs', 'MaxVoiceUI.cs',
+                    'speech/SpeechHost.ps1', 'Вернуть оригинал.cmd', 'ROLLBACK.sh')]
+    for entry in entry_points:
+        if b'-executionpolicy' in entry.read_bytes().lower():
+            raise RuntimeError('Policy must be inherited: ' + entry.name)
+    host_hash = sha(ROOT / 'speech/SpeechHost.ps1')
+    if (ROOT / 'SpeechUI.cs').read_bytes().count(host_hash.encode('ascii')) != 1:
+        raise RuntimeError('Voice script integrity metadata differs')
+    report = dict(status='PASS', checks=recovery_result['checks'] + 20 + n + len(entry_points) + 1,
+                  protection_flow_checks=n, caller_checks=len(entry_points), voice_pin_matches=True,
                   cache_recovery_checks=recovery_result['checks'], diagnostic_checks=20,
-                  inputs={str(f.relative_to(ROOT)): sha(f) for f in [bootstrap, contract, diagnostics, test, diagnostic_test, Path(__file__)]},
+                  inputs={str(f.relative_to(ROOT)): sha(f) for f in [bootstrap, contract, diagnostics, test, diagnostic_test, support, protection_test, *entry_points, Path(__file__)]},
                   synthetic_only=True, game_modified=False, registry_modified=False,
                   protection_changes=0, production_cache_modified=False)
     report_path = work / 'artifact.json'

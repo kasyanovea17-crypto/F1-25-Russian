@@ -100,7 +100,7 @@ sealed class SpeechWindow : Form {
   catch(Exception ex){stateText.Text="Копирование отчёта не завершено: "+ex.Message;tabs.SelectedIndex=2;}
  }
  void LoadCommands(){
-  try{string file=Path.Combine(home,"speech","commands.ru.json");if(!File.Exists(file)){diagnostics.Text="Переоткройте исходный EXE: встроенный справочник команд не прошёл проверку.";return;}
+  try{string file=Path.Combine(home,"speech","commands.ru.json");if(!File.Exists(file)){diagnostics.Text="Встроенный справочник команд не прошёл проверку.";return;}
    if(new FileInfo(file).Length>131072)throw new InvalidDataException("Справочник слишком велик.");
    var map=new JavaScriptSerializer{MaxJsonLength=131072}.Deserialize<Dictionary<string,string>>(File.ReadAllText(file,Encoding.UTF8));if(map==null||map.Count>500)throw new InvalidDataException("Неверный справочник.");
    foreach(var pair in map){if(pair.Key.Length>200||pair.Value==null||pair.Value.Length>200)throw new InvalidDataException("Неверная строка справочника.");var item=new ListViewItem(new[]{pair.Value,pair.Key}){ToolTipText=pair.Value+"\n"+pair.Key};commands.Items.Add(item);}
@@ -148,7 +148,7 @@ sealed class SpeechWindow : Form {
    if(Confirm("Перенести прежнюю настройку из выбранного файла?\n\n"+picker.FileName+"\n\nМодуль проверит текущие файлы и сохранённые значения. Игра должна быть закрыта. Русский текст и шрифты сохраняются.","Перенос прежней настройки"))Run("migrate",picker.FileName);
   }
  }
- void OpenGuide(){if(!detailedGuide.Enabled||readOnly)return;try{string file=Path.Combine(home,"speech","COMMANDS.html");if(!File.Exists(file)||(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new IOException("Переоткройте исходный EXE: встроенный подробный справочник не прошёл проверку.");Process.Start(new ProcessStartInfo(file){UseShellExecute=true});}catch(Exception ex){using(var dialog=new SpeechConfirmWindow("Справочник",ex.Message,true))dialog.ShowDialog(this);}}
+ void OpenGuide(){if(!detailedGuide.Enabled||readOnly)return;try{string file=Path.Combine(home,"speech","COMMANDS.html");if(!File.Exists(file)||(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new IOException("Встроенный подробный справочник не прошёл проверку.");Process.Start(new ProcessStartInfo(file){UseShellExecute=true});}catch(Exception ex){using(var dialog=new SpeechConfirmWindow("Справочник",ex.Message,true))dialog.ShowDialog(this);}}
  internal static bool IsMutation(string action){return action=="install"||action=="restore"||action=="migrate"||action=="model";}
  internal static string Quote(string value){
   if(value==null||value.IndexOf('\0')>=0||value.IndexOf('\r')>=0||value.IndexOf('\n')>=0)throw new ArgumentException("Неверный аргумент команды.");
@@ -158,7 +158,7 @@ sealed class SpeechWindow : Form {
  internal static string Arguments(string host,string action,string gamePath,string resultPath,string legacy){
   if(action!="status"&&action!="verify"&&!IsMutation(action))throw new ArgumentException("Неизвестная операция.");
   if(!Path.IsPathRooted(gamePath)||gamePath.IndexOf('"')>=0)throw new ArgumentException("Укажите полный путь к установленной F1 25.");
-  string args="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+Quote(host)+" -Action "+action+" -GamePath "+Quote(Path.GetFullPath(gamePath))+" -ResultPath "+Quote(resultPath);
+  string args="-NoProfile -NonInteractive -File "+Quote(host)+" -Action "+action+" -GamePath "+Quote(Path.GetFullPath(gamePath))+" -ResultPath "+Quote(resultPath);
   if(action=="migrate"){if(String.IsNullOrWhiteSpace(legacy)||!Path.IsPathRooted(legacy))throw new ArgumentException("Выберите файл прежнего состояния.");args+=" -LegacyState "+Quote(Path.GetFullPath(legacy));}return args;
  }
  internal sealed class HostResponse{public SpeechState State;public string Raw,TemporaryDirectory;public int ExitCode;public bool Elevated;}
@@ -167,7 +167,7 @@ sealed class SpeechWindow : Form {
  sealed class RuntimeLease:IDisposable {
   readonly List<FileStream> streams=new List<FileStream>();
   static readonly string[,] Pins=new string[,] {
-   {"speech/SpeechHost.ps1","c2aab640161ee3446be0ff49aae862de0099cdae0531c65c52aac2b39067916a"},
+   {"speech/SpeechHost.ps1","ac36ca4570d5d9c81850cda7a0bb239cded49ac429b0dd50dce2fb70d46c04ed"},
    {"speech/SpeechEngine.ps1","5a7c8615fe5df7b173ea102c84810a8c3e8ee3cd28d8bfb45aa5e4ca8d3f5cd4"},
    {"speech/ModelBootstrap.ps1","a8ef7986056557799c0928e7544ad096ec8d0e79e2ea03b7449c80a50c507cd9"},
    {"speech/commands.ru.json","bb5a7e83bd1733057ccbd93e8dc1c405e87788663a0257068574c485143b6596"}
@@ -186,7 +186,7 @@ sealed class SpeechWindow : Form {
     var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);streams.Add(stream);
     if(stream.Length<=0||stream.Length>1048576)throw new IOException("Размер файла голосового модуля не прошёл проверку.");
     string hash;using(var sha=System.Security.Cryptography.SHA256.Create())hash=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
-    if(hash!=Pins[n,1])throw new IOException("Файл голосового модуля изменён. Переоткройте исходный EXE лаунчера: "+Path.GetFileName(path));stream.Position=0;
+    if(hash!=Pins[n,1])throw new IOException("[PACKAGE_INTEGRITY] Файл голосового модуля изменён. Операция остановлена. Файл: "+Path.GetFileName(path));stream.Position=0;
    }
   }catch{Dispose();throw;}}
   public void Dispose(){foreach(var stream in streams)stream.Dispose();streams.Clear();}
@@ -203,15 +203,24 @@ sealed class SpeechWindow : Form {
   try{
    SupportDiagnostics.Stage(operation,"runtime-validation","Проверка файлов модуля перед запуском.");
    lease=new RuntimeLease(packageHome,action);
-   string host=Path.Combine(packageHome,"speech","SpeechHost.ps1");if(!File.Exists(host))throw new FileNotFoundException("Переоткройте исходный EXE: встроенный модуль голосовых команд не прошёл проверку.");
+   string host=Path.Combine(packageHome,"speech","SpeechHost.ps1");if(!File.Exists(host))throw new FileNotFoundException("[PACKAGE_MISSING] Не найден модуль голосовых команд. Проверьте «Журнал защиты».");
    SupportDiagnostics.Stage(operation,"temporary-result","Подготовка отдельного файла результата.");
    string parent=Path.GetFullPath(Path.GetTempPath());if((File.GetAttributes(parent)&FileAttributes.ReparsePoint)!=0)throw new IOException("Временная папка является ссылкой.");
    owned=Path.Combine(parent,"F1RU-Speech-"+Guid.NewGuid().ToString("N"));if(Directory.Exists(owned)||File.Exists(owned))throw new IOException("Временный путь уже занят.");Directory.CreateDirectory(owned);string result=Path.Combine(owned,"result.json");
    var start=new ProcessStartInfo(PowerShell64(),Arguments(host,action,gamePath,result,legacy)){UseShellExecute=IsMutation(action),CreateNoWindow=!IsMutation(action),WindowStyle=ProcessWindowStyle.Hidden};if(IsMutation(action))start.Verb="runas";
+   // Windows consent uses ShellExecute and cannot redirect stderr.
+   if(!start.UseShellExecute)start.RedirectStandardError=true;
    SupportDiagnostics.Stage(operation,"host-launch",IsMutation(action)?"Запуск с подтверждением Windows.":"Запуск проверки без повышения прав.");
-   using(var process=Process.Start(start)){if(process==null)throw new IOException("Windows не вернула процесс настройки.");SupportDiagnostics.Stage(operation,"host-wait","Модуль запущен; ожидается завершение.");process.WaitForExit();exit=process.ExitCode;}
+   using(var process=Process.Start(start)){
+    if(process==null)throw new IOException("Windows не вернула процесс настройки.");
+    var error=start.RedirectStandardError?process.StandardError.ReadToEndAsync():null;
+    SupportDiagnostics.Stage(operation,"host-wait","Модуль запущен; ожидается завершение.");
+    process.WaitForExit();exit=process.ExitCode;
+    string security=SupportDiagnostics.ScriptSecurity(exit,error==null?null:error.Result);
+    if(security.Length!=0)throw new IOException(security);
+   }
    SupportDiagnostics.Stage(operation,"result-validation","Код завершения модуля: "+exit);
-   if(!File.Exists(result))throw new IOException("Модуль не записал результат. Код завершения: "+exit+".");
+   if(!File.Exists(result))throw new IOException(SupportDiagnostics.MissingResult(exit));
    if((File.GetAttributes(result)&FileAttributes.ReparsePoint)!=0||new FileInfo(result).Length>262144)throw new IOException("Неверный файл результата.");
    raw=File.ReadAllText(result,Encoding.UTF8);SpeechState response=SpeechState.Parse(raw);
    ValidateExitCode(response,exit);SupportDiagnostics.End(operation,exit,raw,null);
@@ -225,8 +234,8 @@ sealed class SpeechWindow : Form {
    string raw=null,error=null;SpeechState response=null;
    try{
     HostResponse result=ExecuteHost(home,action,game,legacy);raw=result.Raw;response=result.State;if(result.ExitCode==1)error=response.Message;
-   }catch(Win32Exception ex){error=ex.NativeErrorCode==1223?"Запрос Windows отменён. Изменения не запускались.":ex.Message;}
-   catch(Exception ex){error=ex.Message;}
+   }catch(Win32Exception ex){error=ex.NativeErrorCode==1223?"Запрос Windows отменён. Изменения не запускались.":SupportDiagnostics.HostError(ex);}
+   catch(Exception ex){error=SupportDiagnostics.HostError(ex);}
    if(!IsDisposed)try{BeginInvoke((Action)delegate{busy=false;if(response!=null)Apply(response,raw);else state=null;if(error!=null){heading.Text="Операция не завершена";stateText.Text=error;LastReport=(raw??"")+"\r\n"+error;diagnostics.Text=LastReport;}RefreshButtons();});}catch(InvalidOperationException){}
   });
  }

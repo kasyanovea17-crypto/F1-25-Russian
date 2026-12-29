@@ -196,14 +196,14 @@ Write-Output ('EXACT_PUBLISHER_PASS cases='+$cases)
     ps1 = work / 'protected_guard_fixtures.ps1'
     ps1.write_text(fixture, encoding='utf-8-sig')
     powershell = Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    argv = [str(powershell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(ps1)]
+    argv = [str(powershell), '-NoProfile', '-NonInteractive', '-File', str(ps1)]
     result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                             encoding='utf-8', errors='replace', timeout=60)
     check(result.returncode == 0 and 'PROTECTED_GUARD_FIXTURES_PASS checks=66 matrix_cases=48' in result.stdout,
           'actual guard pure fixture matrix')
     check('EXACT_PUBLISHER_PASS cases=22' in result.stdout.splitlines(), 'exact publisher guard matrix on Steam and EA')
     launcher = (ROOT / 'Launcher.cs').read_text('utf-8-sig')
-    check('Text="F1 25 · На русском · 0.33.2 · новый интерфейс"' in launcher, 'UI release version')
+    check('Text="F1 25 · На русском · 0.33.2-r10 · Гараж"' in launcher, 'UI release version')
     check('"Голос инженера · выбор озвучки"' in launcher and 'engineerVoiceButton.Click+=(a,e)=>ShowEngineerVoiceChild();' in launcher,
           'engineer choice exposed')
     child = launcher[launcher.index(' void ShowEngineerVoiceChild(){'):launcher.index('\n void RefreshVoice()', launcher.index(' void ShowEngineerVoiceChild(){'))]
@@ -228,7 +228,7 @@ Write-Output ('EXACT_PUBLISHER_PASS cases='+$cases)
                   command=dict(argv=argv, input='pure synthetic hash/publisher/header fixtures; stdin empty',
                                stdout=result.stdout, stderr=result.stderr, exit_status=result.returncode),
                   source_hashes={name: digest((ROOT / name).read_bytes()) for name in
-                      ['Launcher.cs', 'Engine.ps1', 'manifest.base.json']})
+                      ['Launcher.cs', 'Engine.ps1', 'NativeText.cs', 'manifest.base.json']})
     out = work / 'artifact.json'
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     check(json.loads(out.read_text('utf-8')) == report, 'result reopened')

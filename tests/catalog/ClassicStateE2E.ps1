@@ -23,7 +23,7 @@ try{
  $evidence=New-Object 'System.Collections.Generic.List[object]'
  $ps=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
  foreach($action in @('prepare','install','restore')){
-  $lines=@(& $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $working 'Engine.ps1') -GamePath $game -TestMode -Action $action)
+  $lines=@(& $ps -NoProfile -NonInteractive -File (Join-Path $working 'Engine.ps1') -GamePath $game -TestMode -Action $action)
   $code=$LASTEXITCODE
   $want=1;$text=$expectedText
   if($action -eq 'prepare'){$want=0;$text='FONT_CHECK_OK Классический шрифт v0.28 обнаружен. Для сохранения шрифта повторная установка не нужна. Файлы не изменены. Перевод и озвучка не проверялись.'}
